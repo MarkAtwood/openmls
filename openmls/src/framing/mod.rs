@@ -69,6 +69,8 @@ pub(crate) mod public_message;
 pub(crate) mod public_message_in;
 #[cfg(feature = "extensions-draft")]
 pub(crate) mod safe_aad;
+#[cfg(feature = "semiprivate-message-draft")]
+pub(crate) mod semiprivate_message_in;
 pub(crate) mod sender;
 pub(crate) mod validation;
 pub(crate) use errors::*;

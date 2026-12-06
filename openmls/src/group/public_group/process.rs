@@ -20,6 +20,9 @@ use crate::{
     messages::proposals::Proposal,
 };
 
+#[cfg(feature = "semiprivate-message-draft")]
+use {crate::semiprivate_message::SemiPrivateMessage, openmls_traits::types::HpkePrivateKey};
+
 #[cfg(feature = "extensions-draft")]
 use crate::{
     group::{
@@ -194,6 +197,72 @@ impl PublicGroup {
                 )?
             }
         };
+
+        let unverified_message = self
+            .parse_message(decrypted_message, None)
+            .map_err(PublicProcessMessageError::from)?;
+        self.process_unverified_message(crypto, unverified_message)
+    }
+
+    /// Processes a [`SemiPrivateMessage`] as one of the group's external
+    /// receivers (draft-mahy-mls-semiprivatemessage §3.3).
+    ///
+    /// `external_receiver_ref` is this receiver's `ExternalReceiverRef`,
+    /// the hash of its entry in the group's external receivers, and
+    /// `external_receiver_private_key` the HPKE private key for that
+    /// entry's public key.
+    ///
+    /// The receiver's copy of the per-message keys is unsealed and checked
+    /// against `partial_context_hash`, the content is decrypted, its
+    /// padding and `framed_content_tbs_hash` are checked, and the handshake
+    /// is then processed exactly as [`PublicGroup::process_message`]
+    /// processes a [`PublicMessage`](crate::framing::PublicMessage), with
+    /// the same semantic validation. The signature is verified over a
+    /// `FramedContentTBS` carrying the semiprivate wire format, and the
+    /// sender's key comes from this group's own tree, at the leaf the
+    /// sealed keys name.
+    ///
+    /// As for a `PublicMessage`, nothing secret to the members is
+    /// checked: an external receiver holds neither the membership key nor
+    /// the confirmation key, so the confirmation tag of a Commit is not
+    /// verified.
+    ///
+    /// # Errors
+    ///
+    /// [`PublicProcessMessageError::SemiPrivateMessage`] if the frame
+    /// carries an application message, is not addressed to this receiver,
+    /// or fails to decrypt or to match either hash; otherwise the errors
+    /// of [`PublicGroup::process_message`].
+    #[cfg(feature = "semiprivate-message-draft")]
+    pub fn process_semiprivate_message(
+        &self,
+        crypto: &impl OpenMlsCrypto,
+        message: SemiPrivateMessage,
+        external_receiver_ref: &[u8],
+        external_receiver_private_key: &HpkePrivateKey,
+    ) -> Result<ProcessedMessage, PublicProcessMessageError> {
+        message.validate()?;
+        // Checks the following semantic validation:
+        //  - ValSem002
+        //  - ValSem003
+        self.validate_framing_fields(message.group_id(), message.epoch(), message.content_type())?;
+
+        let keys = message.unseal_keys(
+            crypto,
+            self.ciphersuite(),
+            external_receiver_ref,
+            external_receiver_private_key,
+        )?;
+        let verifiable_content = message.to_verifiable_content(
+            crypto,
+            self.ciphersuite(),
+            &keys,
+            self.group_context()
+                .tls_serialize_detached()
+                .map_err(LibraryError::missing_bound_check)?,
+        )?;
+        let decrypted_message =
+            DecryptedMessage::from_inbound_semiprivate_content(verifiable_content)?;
 
         let unverified_message = self
             .parse_message(decrypted_message, None)

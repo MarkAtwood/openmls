@@ -4,27 +4,46 @@
 //! handshake so that a named list of external receivers can read it
 //! while the rest of the message stays private to the group.
 //!
-//! This module carries the frame only: the types here serialize and
-//! deserialize a `SemiPrivateMessage`, and nothing in them encrypts or
-//! decrypts one. The draft's §3.1 construction needs the sender's
-//! handshake ratchet, so it belongs beside `PrivateMessage` rather than
-//! here, and an application that already has the per-message keys can
-//! build and read the frame with these types alone.
+//! The types here serialize and deserialize a `SemiPrivateMessage`. An
+//! external receiver reads one with
+//! [`PublicGroup::process_semiprivate_message`], which follows §3.3:
+//! it unseals the per-message keys with the receiver's HPKE private key,
+//! checks `partial_context_hash`, decrypts the content, checks the
+//! padding and `framed_content_tbs_hash`, and then processes the
+//! handshake as it would a `PublicMessage`, verifying the signature over
+//! a `FramedContentTBS` that carries the semiprivate wire format.
+//!
+//! Receiving needs no part of the sender's handshake ratchet: the
+//! external receiver's copy of the per-message keys is all it uses.
+//! Nothing here encrypts a `SemiPrivateMessage`, and a member cannot
+//! decrypt one yet. Both need the handshake ratchet, so they belong
+//! beside `PrivateMessage`.
 //!
 //! A single type serves both `MlsMessageIn` and `MlsMessageOut`. The
 //! other bodies split into validated and unvalidated forms because
-//! OpenMLS checks them; it performs no checks on this frame beyond the
-//! codec, so there is no second state to name.
+//! OpenMLS checks them when it builds them; this frame is checked when
+//! it is processed, so there is no second state to name.
+//!
+//! [`PublicGroup::process_semiprivate_message`]: crate::group::PublicGroup::process_semiprivate_message
 
 use tls_codec::*;
 
-use openmls_traits::types::HpkeCiphertext;
+use openmls_traits::{
+    crypto::OpenMlsCrypto,
+    types::{Ciphersuite, HpkeCiphertext, HpkePrivateKey},
+};
 
 use crate::{
     binary_tree::LeafNodeIndex,
+    ciphersuite::hpke,
+    error::LibraryError,
     framing::ContentType,
     group::{GroupEpoch, GroupId},
 };
+
+/// The label the per-message keys are sealed under
+/// (draft-mahy-mls-semiprivatemessage §3.1).
+pub const SEMIPRIVATE_MESSAGE_RECEIVER_LABEL: &str = "SemiPrivateMessageReceiver";
 
 /// A sender's per-message keys, sealed to one external receiver
 /// (draft-mahy-mls-semiprivatemessage §3.1).
@@ -260,13 +279,183 @@ impl SemiPrivateMessage {
     }
 }
 
+impl PerMessageKeyAndNonces {
+    /// `partial_context_hash = hash(sender_leaf_index || nonce)`
+    /// (draft-mahy-mls-semiprivatemessage §3.1).
+    ///
+    /// The draft does not say how the two fields are encoded before they
+    /// are concatenated. This hashes their TLS encodings, the `uint32`
+    /// index followed by the `opaque nonce<V>` with its length prefix, as
+    /// they appear in `PerMessageKeyAndNonces`; a sender hashing the raw
+    /// nonce would not interoperate.
+    pub(crate) fn partial_context_hash(
+        &self,
+        crypto: &impl OpenMlsCrypto,
+        ciphersuite: Ciphersuite,
+    ) -> Result<Vec<u8>, LibraryError> {
+        let mut input = self
+            .sender_leaf_index
+            .tls_serialize_detached()
+            .map_err(LibraryError::missing_bound_check)?;
+        self.nonce
+            .tls_serialize(&mut input)
+            .map_err(LibraryError::missing_bound_check)?;
+        crypto
+            .hash(ciphersuite.hash_algorithm(), &input)
+            .map_err(LibraryError::unexpected_crypto_error)
+    }
+}
+
+impl SemiPrivateMessage {
+    /// The entry in `keys_for_external_receivers` for the external
+    /// receiver whose `ExternalReceiverRef` is `external_receiver_ref`,
+    /// if the sender addressed it.
+    pub fn key_for_external_receiver(
+        &self,
+        external_receiver_ref: &[u8],
+    ) -> Option<&KeyForExternalReceiver> {
+        self.keys_for_external_receivers
+            .iter()
+            .find(|key| key.external_receiver_ref.as_slice() == external_receiver_ref)
+    }
+
+    /// The HPKE context the per-message keys are sealed under, built from
+    /// the frame (draft-mahy-mls-semiprivatemessage §3.1).
+    pub fn context(&self) -> SemiPrivateMessageContext {
+        SemiPrivateMessageContext {
+            group_id: self.group_id.clone(),
+            epoch: self.epoch,
+            partial_context_hash: self.partial_context_hash.clone(),
+        }
+    }
+
+    /// The serialized `SemiPrivateContentAAD`, the additional data the
+    /// `ciphertext` is sealed with (draft-mahy-mls-semiprivatemessage
+    /// §3.1): every field of the frame up to and including
+    /// `framed_content_tbs_hash`, encoded as the frame encodes them.
+    ///
+    /// ```text
+    /// struct {
+    ///     opaque group_id<V>;
+    ///     uint64 epoch;
+    ///     ContentType content_type;
+    ///     opaque authenticated_data<V>;
+    ///     opaque partial_context_hash<V>;
+    ///     KeyForExternalReceiver keys_for_external_receivers<V>;
+    ///     opaque framed_content_tbs_hash<V>;
+    /// } SemiPrivateContentAAD;
+    /// ```
+    pub(crate) fn content_aad(&self) -> Result<Vec<u8>, tls_codec::Error> {
+        let mut aad = self.group_id.tls_serialize_detached()?;
+        self.epoch.tls_serialize(&mut aad)?;
+        self.content_type.tls_serialize(&mut aad)?;
+        self.authenticated_data.tls_serialize(&mut aad)?;
+        self.partial_context_hash.tls_serialize(&mut aad)?;
+        self.keys_for_external_receivers.tls_serialize(&mut aad)?;
+        self.framed_content_tbs_hash.tls_serialize(&mut aad)?;
+        Ok(aad)
+    }
+
+    /// Unseals the per-message keys addressed to an external receiver and
+    /// checks them against the frame (draft-mahy-mls-semiprivatemessage
+    /// §3.3, first paragraph).
+    ///
+    /// `external_receiver_ref` is the receiver's own
+    /// `ExternalReceiverRef`, `hash(ExternalReceiver)` over its entry in
+    /// the group's external receivers, and `private_key` the private key
+    /// for that entry's `external_receiver_public_key`.
+    ///
+    /// The frame's `partial_context_hash` goes into the HPKE context, so
+    /// a frame whose hash was altered does not unseal. What remains to
+    /// check, and is checked here, is that the sealed `sender_leaf_index`
+    /// and `nonce` hash to it.
+    ///
+    /// # Errors
+    ///
+    /// [`SemiPrivateMessageError::NotAddressed`] if the frame carries no
+    /// entry for the receiver,
+    /// [`SemiPrivateMessageError::KeyDecryptionFailed`] if the entry does
+    /// not unseal, [`SemiPrivateMessageError::MalformedKeys`] if what it
+    /// unseals to is not a `PerMessageKeyAndNonces` with a key and nonce
+    /// of the lengths the ciphersuite's AEAD uses, and
+    /// [`SemiPrivateMessageError::PartialContextHashMismatch`] if the
+    /// keys do not hash to the frame's `partial_context_hash`.
+    pub fn unseal_keys(
+        &self,
+        crypto: &impl OpenMlsCrypto,
+        ciphersuite: Ciphersuite,
+        external_receiver_ref: &[u8],
+        private_key: &HpkePrivateKey,
+    ) -> Result<PerMessageKeyAndNonces, SemiPrivateMessageError> {
+        let entry = self
+            .key_for_external_receiver(external_receiver_ref)
+            .ok_or(SemiPrivateMessageError::NotAddressed)?;
+        let context = self
+            .context()
+            .tls_serialize_detached()
+            .map_err(LibraryError::missing_bound_check)?;
+        let sealed = hpke::decrypt_with_label(
+            private_key,
+            SEMIPRIVATE_MESSAGE_RECEIVER_LABEL,
+            &context,
+            &entry.encrypted_keys_and_nonces,
+            ciphersuite,
+            crypto,
+        )
+        .map_err(|_| SemiPrivateMessageError::KeyDecryptionFailed)?;
+        let keys = PerMessageKeyAndNonces::tls_deserialize_exact(sealed.as_slice())
+            .map_err(|_| SemiPrivateMessageError::MalformedKeys)?;
+        if keys.key.as_slice().len() != ciphersuite.aead_key_length()
+            || keys.nonce.as_slice().len() != ciphersuite.aead_nonce_length()
+        {
+            return Err(SemiPrivateMessageError::MalformedKeys);
+        }
+        if keys.partial_context_hash(crypto, ciphersuite)? != self.partial_context_hash.as_slice() {
+            return Err(SemiPrivateMessageError::PartialContextHashMismatch);
+        }
+        Ok(keys)
+    }
+}
+
 /// Why a [`SemiPrivateMessage`] is not usable.
 #[derive(Debug, thiserror::Error, PartialEq, Eq, Clone)]
 pub enum SemiPrivateMessageError {
+    /// See [`LibraryError`] for more details.
+    #[error(transparent)]
+    LibraryError(#[from] LibraryError),
     /// The frame claims to carry an application message, which
     /// draft-mahy-mls-semiprivatemessage §3.1 does not define for it.
     #[error("a SemiPrivateMessage carries a proposal or a commit, not an application message")]
     ApplicationContent,
+    /// The frame carries no per-message keys for this external receiver.
+    /// A sender may address a message to other receivers only.
+    #[error("the SemiPrivateMessage carries no keys for this external receiver")]
+    NotAddressed,
+    /// The external receiver's entry did not unseal: the wrong private
+    /// key, or keys sealed under a different context.
+    #[error("the per-message keys could not be decrypted")]
+    KeyDecryptionFailed,
+    /// The unsealed keys are not a `PerMessageKeyAndNonces`, or their key
+    /// or nonce does not have the length the ciphersuite's AEAD uses.
+    #[error("the per-message keys are malformed")]
+    MalformedKeys,
+    /// The unsealed `sender_leaf_index` and `nonce` do not hash to the
+    /// frame's `partial_context_hash` (§3.3).
+    #[error("partial_context_hash does not match the per-message keys")]
+    PartialContextHashMismatch,
+    /// The `ciphertext` did not decrypt with the per-message keys.
+    #[error("the SemiPrivateMessage content could not be decrypted")]
+    AeadError,
+    /// The decrypted `SemiPrivateMessageContent` does not decode for the
+    /// frame's content type, or its padding is not all zero.
+    #[error("the SemiPrivateMessage content is malformed")]
+    MalformedContent,
+    /// `framed_content_tbs_hash` is not the hash of the
+    /// `FramedContentTBS` of the decrypted content (§3.3), so the sender
+    /// may have shown the external receivers different content from the
+    /// members.
+    #[error("framed_content_tbs_hash does not match the content")]
+    FramedContentTbsHashMismatch,
 }
 
 #[cfg(test)]
@@ -354,5 +543,74 @@ mod tests {
         let mut wire = FRAME.to_vec();
         wire.push(0x00);
         assert!(SemiPrivateMessage::tls_deserialize_exact(&wire).is_err());
+    }
+
+    /// `SemiPrivateContentAAD` is every field of the frame up to and
+    /// including `framed_content_tbs_hash`, so it is the frame's prefix.
+    #[test]
+    fn the_content_aad_is_the_frame_without_its_ciphertexts() {
+        let frame = SemiPrivateMessage::tls_deserialize_exact(FRAME).expect("decodes");
+        // encrypted_sender_data<V> (2 octets) and ciphertext<V> (4).
+        let prefix = &FRAME[..FRAME.len() - 6];
+        assert_eq!(frame.content_aad().expect("encodes"), prefix);
+    }
+
+    /// A `PerMessageKeyAndNonces` hand-encoded from §3.1.
+    #[rustfmt::skip]
+    const KEYS: &[u8] = &[
+        0x02, 0x11, 0x22,                   // key<V>
+        0x03, 0x33, 0x44, 0x55,             // nonce<V>
+        0xaa, 0xbb, 0xcc, 0xdd,             // reuse_guard[4]
+        0x00, 0x00, 0x00, 0x03,             // sender_leaf_index = 3
+    ];
+
+    #[test]
+    fn per_message_keys_round_trip() {
+        let keys = PerMessageKeyAndNonces::tls_deserialize_exact(KEYS).expect("decodes");
+        assert_eq!(keys.key.as_slice(), [0x11, 0x22]);
+        assert_eq!(keys.nonce.as_slice(), [0x33, 0x44, 0x55]);
+        assert_eq!(keys.reuse_guard, [0xaa, 0xbb, 0xcc, 0xdd]);
+        assert_eq!(keys.sender_leaf_index, LeafNodeIndex::new(3));
+        assert_eq!(keys.tls_serialize_detached().expect("encodes"), KEYS);
+    }
+
+    /// The HPKE context is built from the frame's own fields.
+    #[test]
+    fn the_context_is_built_from_the_frame() {
+        let frame = SemiPrivateMessage::tls_deserialize_exact(FRAME).expect("decodes");
+        #[rustfmt::skip]
+        let expected: &[u8] = &[
+            0x03, b'g', b'i', b'd',         // group_id<V>
+            0, 0, 0, 0, 0, 0, 0, 7,         // epoch = 7
+            0x02, 0xbe, 0xef,               // partial_context_hash<V>
+        ];
+        assert_eq!(
+            frame.context().tls_serialize_detached().expect("encodes"),
+            expected
+        );
+        let decoded = SemiPrivateMessageContext::tls_deserialize_exact(expected).expect("decodes");
+        assert_eq!(decoded, frame.context());
+    }
+
+    /// `partial_context_hash` covers the encoded index and the encoded
+    /// nonce, length prefix included.
+    #[openmls_test::openmls_test]
+    fn the_partial_context_hash_covers_the_encoded_fields() {
+        let provider = &Provider::default();
+        let keys = PerMessageKeyAndNonces::tls_deserialize_exact(KEYS).expect("decodes");
+        #[rustfmt::skip]
+        let input: &[u8] = &[
+            0x00, 0x00, 0x00, 0x03,         // sender_leaf_index
+            0x03, 0x33, 0x44, 0x55,         // nonce<V>
+        ];
+        let expected = provider
+            .crypto()
+            .hash(ciphersuite.hash_algorithm(), input)
+            .expect("hashes");
+        assert_eq!(
+            keys.partial_context_hash(provider.crypto(), ciphersuite)
+                .expect("hashes"),
+            expected
+        );
     }
 }

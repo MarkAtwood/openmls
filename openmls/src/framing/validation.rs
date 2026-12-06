@@ -142,6 +142,22 @@ impl DecryptedMessage {
         )
     }
 
+    /// Constructs a [DecryptedMessage] from the content an external
+    /// receiver decrypted out of a `SemiPrivateMessage`, which has
+    /// already been checked against the frame's hashes.
+    #[cfg(feature = "semiprivate-message-draft")]
+    pub(crate) fn from_inbound_semiprivate_content(
+        verifiable_content: VerifiableAuthenticatedContentIn,
+    ) -> Result<Self, ValidationError> {
+        // An external receiver is not a sibling emulator client, so there
+        // is no emulator sender leaf index to recover.
+        Self::from_verifiable_content(
+            verifiable_content,
+            #[cfg(feature = "virtual-clients-draft")]
+            None,
+        )
+    }
+
     /// Constructs a [DecryptedMessage] from a [PrivateMessage] by attempting to decrypt it
     /// to a [VerifiableAuthenticatedContent] first.
     pub(crate) fn from_inbound_ciphertext(

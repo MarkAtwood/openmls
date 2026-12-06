@@ -18,7 +18,7 @@ use crate::{
         errors::{ExternalCommitValidationError, ProposalValidationError, ValidationError},
         past_secrets::MessageSecretsStore,
         proposal_store::ProposalQueue,
-        GroupContextExtensionsProposalValidationError, Member,
+        GroupContextExtensionsProposalValidationError, GroupEpoch, GroupId, Member,
     },
     messages::{
         proposals::{Proposal, ProposalOrRefType, ProposalType},
@@ -44,20 +44,31 @@ impl PublicGroup {
         &self,
         message: &ProtocolMessage,
     ) -> Result<(), ValidationError> {
+        self.validate_framing_fields(message.group_id(), message.epoch(), message.content_type())
+    }
+
+    /// [`Self::validate_framing`] over the fields it reads, for a frame
+    /// that is not a [`ProtocolMessage`].
+    pub(crate) fn validate_framing_fields(
+        &self,
+        group_id: &GroupId,
+        epoch: GroupEpoch,
+        content_type: ContentType,
+    ) -> Result<(), ValidationError> {
         // ValSem002
-        if message.group_id() != self.group_id() {
+        if group_id != self.group_id() {
             return Err(ValidationError::WrongGroupId);
         }
 
         // ValSem003: Check boundaries for the epoch
         // We differentiate depending on the content type
-        match message.content_type() {
+        match content_type {
             // For application messages we allow messages for older epochs as well
             ContentType::Application => {
-                if message.epoch() > self.group_context().epoch() {
+                if epoch > self.group_context().epoch() {
                     log::error!(
                         "Wrong Epoch: message.epoch() {} > {} self.group_context().epoch()",
-                        message.epoch(),
+                        epoch,
                         self.group_context().epoch()
                     );
                     return Err(ValidationError::WrongEpoch);
@@ -66,10 +77,10 @@ impl PublicGroup {
             // For all other messages we only only accept the current epoch
             _ => {
                 // https://validation.openmls.tech/#valn1307
-                if message.epoch() != self.group_context().epoch() {
+                if epoch != self.group_context().epoch() {
                     log::error!(
                         "Wrong Epoch: message.epoch() {} != {} self.group_context().epoch()",
-                        message.epoch(),
+                        epoch,
                         self.group_context().epoch()
                     );
                     return Err(ValidationError::WrongEpoch);

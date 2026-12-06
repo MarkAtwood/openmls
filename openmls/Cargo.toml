@@ -144,8 +144,10 @@ extensions-draft-test-dependencies = [
 ]
 # The SemiPrivateMessage wire format of
 # https://datatracker.ietf.org/doc/draft-mahy-mls-semiprivatemessage/
-# The frame only: nothing here encrypts or decrypts one, so the feature
-# needs no crypto provider support.
+# The frame, and reading one as an external receiver (`PublicGroup::
+# process_semiprivate_message`). That uses only HPKE, the AEAD and the
+# hash every provider already has, so the feature needs no crypto
+# provider support. Nothing here sends one, or reads one as a member.
 semiprivate-message-draft = []
 # Implementation of the targeted messages draft:
 # https://datatracker.ietf.org/doc/draft-ietf-mls-targeted-messages/

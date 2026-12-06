@@ -155,6 +155,11 @@ pub enum PublicProcessMessageError {
     #[cfg(feature = "extensions-draft")]
     #[error("malformed SafeAAD prefix in authenticated_data")]
     MalformedSafeAad,
+
+    /// A `SemiPrivateMessage` could not be read as an external receiver.
+    #[cfg(feature = "semiprivate-message-draft")]
+    #[error(transparent)]
+    SemiPrivateMessage(#[from] crate::semiprivate_message::SemiPrivateMessageError),
 }
 
 /// Process message error

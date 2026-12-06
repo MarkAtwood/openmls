@@ -60,6 +60,8 @@ pub(crate) mod builder;
 pub(crate) mod diff;
 pub mod errors;
 pub mod process;
+#[cfg(all(test, feature = "semiprivate-message-draft"))]
+mod semiprivate_tests;
 pub(crate) mod staged_commit;
 #[cfg(test)]
 mod tests;
