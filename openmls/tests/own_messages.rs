@@ -6,6 +6,7 @@
 use openmls::prelude::*;
 use openmls_test::openmls_test;
 use test_utils::new_credential;
+use tls_codec::{Deserialize, Serialize};
 
 #[openmls_test]
 fn own_messages_surface_as_own_private_message() {
@@ -269,4 +270,57 @@ fn own_private_commit_surfaces_as_own_private_message() {
     alice_group
         .merge_pending_commit(alice_provider)
         .expect("merge_pending_commit failed after processing own private commit echo");
+}
+
+/// Test that the echo of an own PrivateMessage carries no authenticated data.
+/// The AAD of a PrivateMessage is authenticated only by the content AEAD, which
+/// the author of the message cannot decrypt, so the AAD of the echo may have
+/// been changed in transit.
+#[openmls_test]
+fn own_private_message_has_no_aad() {
+    let alice_provider = &Provider::default();
+    let (alice_credential, alice_signer) =
+        new_credential(alice_provider, b"Alice", ciphersuite.signature_algorithm());
+
+    let mut alice_group = MlsGroup::builder()
+        .ciphersuite(ciphersuite)
+        .build(alice_provider, &alice_signer, alice_credential)
+        .expect("Error creating group.");
+
+    const AAD: &[u8] = b"Alice's AAD";
+    const TAMPERED_AAD: &[u8] = b"Mallory AAD";
+
+    alice_group.set_aad(AAD.to_vec());
+    let message = alice_group
+        .create_message(alice_provider, &alice_signer, b"Hi, I'm Alice!")
+        .expect("Error creating application message");
+
+    // An attacker on the wire replaces the AAD of the message, which is sent
+    // in the clear.
+    let mut bytes = message.tls_serialize_detached().unwrap();
+    let aad_start = bytes
+        .windows(AAD.len())
+        .position(|window| window == AAD)
+        .expect("The AAD is not in the message.");
+    bytes[aad_start..aad_start + AAD.len()].copy_from_slice(TAMPERED_AAD);
+    let message = MlsMessageIn::tls_deserialize_exact(bytes).unwrap();
+
+    let processed_message = alice_group
+        .process_message(
+            alice_provider,
+            message
+                .try_into_protocol_message()
+                .expect("Unexpected message type"),
+        )
+        .expect("Expected processing own message to succeed.");
+
+    assert!(
+        matches!(
+            processed_message.content(),
+            ProcessedMessageContent::OwnPrivateMessage
+        ),
+        "Expected OwnPrivateMessage, got {:?}",
+        processed_message.content()
+    );
+    assert_eq!(processed_message.aad(), b"");
 }

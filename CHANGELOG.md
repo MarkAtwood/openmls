@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): When `MlsGroup::process_message` returns `ProcessedMessageContent::OwnPrivateMessage`, `ProcessedMessage::aad()` is now empty, and with the `extensions-draft` feature `ProcessedMessage::safe_aad()` is `None`. The authenticated data of a PrivateMessage is only authenticated by the content encryption, which the author cannot decrypt, so anyone on the path could change it. Previously the unauthenticated AAD was returned, and a malformed Safe AAD made processing the echo fail with `ProcessMessageError::MalformedSafeAad`.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added
