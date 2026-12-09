@@ -1987,12 +1987,11 @@ impl StagedVcExternalCommitJoin {
 
     /// Completes the join and returns the joined [`MlsGroup`]. If the commit
     /// covers AppDataUpdate proposals, the resolved updates must have been
-    /// set via [`Self::with_app_data_dictionary_updates`]. Absent updates
-    /// are rejected before the consume-once operation secret generation is
-    /// spent, so the join can be started over. Updates that do not reproduce
-    /// the committing sibling's dictionary fail with a confirmation tag
-    /// mismatch after the generation is consumed, so they should be computed
-    /// deterministically from the proposals rather than guessed.
+    /// set via [`Self::with_app_data_dictionary_updates`]. Updates that do
+    /// not reproduce the committing sibling's dictionary fail with a
+    /// confirmation tag mismatch. The consume-once operation secret
+    /// generation is only spent once the commit is merged, so after a failure
+    /// the join can be started over.
     #[openmls_traits::maybe_async]
     pub async fn into_group<Provider: OpenMlsProvider>(
         self,

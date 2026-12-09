@@ -517,7 +517,8 @@ impl MlsGroup {
     pub async fn merge_staged_commit<Provider: OpenMlsProvider>(
         &mut self,
         provider: &Provider,
-        staged_commit: StagedCommit,
+        #[cfg_attr(not(feature = "virtual-clients-draft"), allow(unused_mut))]
+        mut staged_commit: StagedCommit,
     ) -> Result<(), MergeCommitError<Provider::StorageError>> {
         // A commit containing a ReInit proposal reinitializes the group: once
         // merged, the group is suspended (RFC 9420 §11.2). Detect it before
@@ -590,6 +591,16 @@ impl MlsGroup {
                         MergeCommitError::StorageError(e)
                     })?;
             }
+        }
+
+        // A commit sent by a sibling virtual client was recreated from an
+        // operation secret. Its generation is consumed now, and not when the
+        // commit was processed, so that the commit can be processed again if
+        // it fails to stage or is never merged.
+        #[cfg(feature = "virtual-clients-draft")]
+        if let Some(generation) = staged_commit.vc_operation_generation.take() {
+            self.consume_vc_operation_generation(provider, generation)
+                .await?;
         }
 
         // Merge staged commit
@@ -679,14 +690,17 @@ impl MlsGroup {
     ///   - decrypts the wrapped `DerivationInfoTbe` with the AEAD key/nonce
     ///     derived from the epoch encryption key and the path leaf's
     ///     serialized encryption key,
-    ///   - derives the operation secret positionally from the tree at the
-    ///     sender's emulation-leaf coordinates and persists the advanced
-    ///     tree,
-    ///   - returns the resulting `OperationSecret` and `EpochId`.
+    ///   - derives the operation secret positionally from a copy of the tree
+    ///     at the sender's emulation-leaf coordinates, without persisting
+    ///     the advanced tree,
+    ///   - returns the resulting `OperationSecret` and `EpochId`, and the
+    ///     generation for [`Self::consume_vc_operation_generation`].
     ///
     /// A generation the tree reports as already consumed fails with
-    /// `OperationGenerationConsumed`. Operation secrets are consume-once,
-    /// matching the semantics of regular PrivateMessage decryption.
+    /// `OperationGenerationConsumed`. Operation secrets are consume-once, but
+    /// the generation is only consumed when the staged commit is merged, so
+    /// that a commit that fails to stage, or is never merged, can be
+    /// processed again.
     #[cfg(feature = "virtual-clients-draft")]
     #[openmls_traits::maybe_async]
     pub(super) async fn load_vc_commit_material<Provider: OpenMlsProvider>(
@@ -774,7 +788,8 @@ impl MlsGroup {
 
         // An already-consumed generation propagates as a hard error here:
         // operation secrets are consume-once, like the per-generation keys
-        // of regular PrivateMessage decryption.
+        // of regular PrivateMessage decryption. The advanced tree is not
+        // persisted: the generation is consumed when the commit is merged.
         let operation_secret = operation_tree.derive_operation_secret(
             crypto,
             emulation_ciphersuite,
@@ -784,23 +799,67 @@ impl MlsGroup {
             tbe.generation(),
             &operation_context,
         )?;
-        // Persist the advanced tree immediately, before any key material is
-        // derived from the secret.
-        storage
-            .write_vc_operation_tree(epoch_id, &operation_tree)
-            .await
-            .map_err(|e| {
-                log::error!("vc: persist advanced operation tree failed: {e:?}");
-                VirtualClientsError::StorageError
-            })?;
 
         Ok(Some(
             crate::components::vc_derivation_info::VcCommitMaterial {
                 epoch_id: epoch_id.clone(),
                 operation_secret,
                 external_init_secret,
+                generation: crate::components::vc_derivation_info::VcOperationGeneration {
+                    epoch_id: epoch_id.clone(),
+                    ciphersuite: emulation_ciphersuite,
+                    leaf_index: tbe.leaf_index(),
+                    operation_type,
+                    generation: tbe.generation(),
+                },
             },
         ))
+    }
+
+    /// Consumes the operation secret generation a sibling's commit was
+    /// recreated from, when the commit is merged: loads the stored operation
+    /// secret tree, derives the generation and persists the advanced tree.
+    ///
+    /// The commit was staged with this generation, so a tree that is gone or
+    /// already consumed the generation does not fail the merge. Nothing can
+    /// derive the generation from storage afterwards either way.
+    #[cfg(feature = "virtual-clients-draft")]
+    #[openmls_traits::maybe_async]
+    async fn consume_vc_operation_generation<Provider: OpenMlsProvider>(
+        &self,
+        provider: &Provider,
+        generation: crate::components::vc_derivation_info::VcOperationGeneration,
+    ) -> Result<(), MergeCommitError<Provider::StorageError>> {
+        let storage = provider.storage();
+        let Some(mut operation_tree) = storage
+            .vc_operation_tree::<_, crate::components::vc_operation_tree::OperationSecretTree>(
+                &generation.epoch_id,
+            )
+            .await
+            .map_err(MergeCommitError::StorageError)?
+        else {
+            log::warn!("vc: operation tree released before the commit was merged");
+            return Ok(());
+        };
+        if let Err(e) = operation_tree.derive_operation_secret(
+            provider.crypto(),
+            generation.ciphersuite,
+            &generation.epoch_id,
+            generation.leaf_index,
+            generation.operation_type,
+            generation.generation,
+            self.group_id().as_slice(),
+        ) {
+            log::warn!("vc: operation generation of a merged commit not consumed: {e:?}");
+            return Ok(());
+        }
+        storage
+            .write_vc_operation_tree(&generation.epoch_id, &operation_tree)
+            .await
+            .map_err(|e| {
+                log::error!("vc: persist advanced operation tree at merge failed: {e:?}");
+                MergeCommitError::StorageError(e)
+            })
     }
 
     /// Helper function to read decryption keypairs.

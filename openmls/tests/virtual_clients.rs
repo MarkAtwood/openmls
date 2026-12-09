@@ -1,8 +1,11 @@
 #![cfg(feature = "virtual-clients-draft")]
 use openmls::{
     component::{ComponentData, ComponentId},
-    components::vc_derivation_info::{
-        EpochId, VcDerivationEpochState, VcEmulationBinding, VC_COMPONENT_ID,
+    components::{
+        vc_derivation_info::{
+            EpochId, VcDerivationEpochState, VcEmulationBinding, VC_COMPONENT_ID,
+        },
+        vc_operation_tree::OperationSecretTree,
     },
     credentials::NewSignerBundle,
     extensions::{
@@ -7555,4 +7558,160 @@ fn manual_wall_clock_deletion_of_derivation_epochs() {
         .expect("delete derivation epochs beyond the cap");
     assert_eq!(result.deleted, vec![third_epoch]);
     assert_eq!(newest_epoch(&emulator, &provider), fourth_epoch);
+}
+
+/// A sibling's VC commit that cannot be staged yet, because it covers a
+/// proposal the receiver has not stored, must not consume the operation
+/// secret generation: once the proposal is stored, the same commit stages
+/// and merges.
+#[openmls_test]
+fn sibling_vc_commit_can_be_staged_after_missing_proposal() {
+    let alice_a_provider = Provider::default();
+    let alice_b_provider = Provider::default();
+    let bob_provider = Provider::default();
+
+    let (vc_signer, vc_credential) =
+        shared_vc_identity(ciphersuite, &alice_a_provider, &alice_b_provider);
+    let (bob_credential, bob_signer) =
+        new_credential(&bob_provider, b"Bob", ciphersuite.signature_algorithm());
+
+    // alice_a founds the higher-level group and adds Bob.
+    let mut alice_a_main = new_vc_main_group(
+        ciphersuite,
+        &alice_a_provider,
+        &vc_signer,
+        vc_credential.clone(),
+    );
+    let bob_kp = KeyPackage::builder()
+        .build(ciphersuite, &bob_provider, &bob_signer, bob_credential)
+        .expect("bob KP build")
+        .key_package()
+        .to_owned();
+    let (_commit, welcome, _gi) = alice_a_main
+        .add_members(&alice_a_provider, &vc_signer, &[bob_kp])
+        .expect("alice adds bob");
+    alice_a_main
+        .merge_pending_commit(&alice_a_provider)
+        .expect("alice merges add");
+    let mut bob_main = StagedWelcome::new_from_welcome(
+        &bob_provider,
+        &vc_join_config(),
+        welcome.into_welcome().expect("welcome present"),
+        None,
+    )
+    .and_then(|staged| staged.into_group(&bob_provider))
+    .expect("bob joins");
+
+    // alice_b joins as a sibling emulator client; everyone converges.
+    let (siblings, resync_commit) = join_sibling_emulator(
+        ciphersuite,
+        &alice_a_provider,
+        &alice_b_provider,
+        &vc_signer,
+        vc_credential,
+        &alice_a_main,
+        vc_join_config(),
+    );
+    let SiblingEmulators {
+        emulator_a,
+        mut alice_b_main,
+        epoch_id,
+        ..
+    } = siblings;
+    for (group, provider) in [
+        (&mut alice_a_main, &alice_a_provider),
+        (&mut bob_main, &bob_provider),
+    ] {
+        let ProcessedMessageContent::StagedCommitMessage(staged) = group
+            .process_message(
+                provider,
+                resync_commit.clone().into_protocol_message().unwrap(),
+            )
+            .expect("process resync commit")
+            .into_content()
+        else {
+            panic!("expected staged commit");
+        };
+        group
+            .merge_staged_commit(provider, *staged)
+            .expect("merge resync commit");
+    }
+
+    // Bob proposes an update; alice_a stores it and commits it by reference
+    // as a VC commit.
+    let proposal = bob_main
+        .propose_self_update(&bob_provider, &bob_signer, LeafNodeParameters::default())
+        .expect("bob proposes update")
+        .0
+        .into_protocol_message()
+        .unwrap();
+    let ProcessedMessageContent::ProposalMessage(queued) = alice_a_main
+        .process_message(&alice_a_provider, proposal.clone())
+        .expect("alice_a processes proposal")
+        .into_content()
+    else {
+        panic!("expected proposal");
+    };
+    alice_a_main
+        .store_pending_proposal(alice_a_provider.storage(), *queued)
+        .expect("alice_a stores proposal");
+    let vc_commit = send_vc_commit(
+        &mut alice_a_main,
+        &emulator_a,
+        &alice_a_provider,
+        &vc_signer,
+    )
+    .into_protocol_message()
+    .unwrap();
+
+    // alice_b's stored operation secret tree, which only the merge may
+    // advance.
+    let stored_tree = || {
+        let tree: OperationSecretTree = alice_b_provider
+            .storage()
+            .vc_operation_tree(&epoch_id)
+            .expect("read operation tree")
+            .expect("operation tree is stored");
+        format!("{tree:?}")
+    };
+    let tree_before = stored_tree();
+
+    // alice_b receives the commit before the proposal.
+    let err = alice_b_main
+        .process_message(&alice_b_provider, vc_commit.clone())
+        .expect_err("commit covers a proposal alice_b has not stored");
+    assert!(matches!(
+        err,
+        ProcessMessageError::InvalidCommit(StageCommitError::MissingProposal)
+    ));
+    assert_eq!(stored_tree(), tree_before);
+
+    // Once the proposal is stored, the same commit stages and merges.
+    let ProcessedMessageContent::ProposalMessage(queued) = alice_b_main
+        .process_message(&alice_b_provider, proposal)
+        .expect("alice_b processes proposal")
+        .into_content()
+    else {
+        panic!("expected proposal");
+    };
+    alice_b_main
+        .store_pending_proposal(alice_b_provider.storage(), *queued)
+        .expect("alice_b stores proposal");
+    let ProcessedMessageContent::StagedCommitMessage(staged) = alice_b_main
+        .process_message(&alice_b_provider, vc_commit.clone())
+        .expect("alice_b processes the commit again")
+        .into_content()
+    else {
+        panic!("expected staged commit");
+    };
+    assert_eq!(stored_tree(), tree_before);
+    alice_b_main
+        .merge_staged_commit(&alice_b_provider, *staged)
+        .expect("alice_b merges the commit");
+    assert_eq!(
+        alice_b_main.epoch_authenticator(),
+        alice_a_main.epoch_authenticator()
+    );
+    // The merge consumed the generation.
+    assert_ne!(stored_tree(), tree_before);
 }
