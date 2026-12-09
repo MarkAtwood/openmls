@@ -830,6 +830,9 @@ pub enum MergeCommitError<StorageError> {
     /// See [`LibraryError`] for more details.
     #[error(transparent)]
     LibraryError(#[from] LibraryError),
+    /// The staged commit was not staged in the group's current epoch.
+    #[error("The staged commit was not staged in the group's current epoch.")]
+    WrongEpoch,
     /// Error writing updated group to storage.
     #[error("Error writing updated group data to storage.")]
     StorageError(StorageError),

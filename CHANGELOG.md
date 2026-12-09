@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): `MlsGroup::merge_staged_commit` now refuses a `StagedCommit` that was not staged in the group's current epoch, with the new `MergeCommitError::WrongEpoch`, and leaves the group unchanged. Previously the losing one of two competing commits, merged after the winner, was accepted and forked the group, and merging the same commit twice panicked in a debug build or failed with a `LibraryError` after the group had changed in memory.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added

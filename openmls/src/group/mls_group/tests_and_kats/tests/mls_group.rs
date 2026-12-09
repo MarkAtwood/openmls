@@ -4451,3 +4451,135 @@ fn commit_with_new_signer_signs_group_info_with_new_signer() {
     )
     .expect("Charlie failed to track the group from the exported GroupInfo");
 }
+
+/// Processes `commit` in `group` and returns the staged commit.
+fn stage_commit<Provider: crate::storage::OpenMlsProvider>(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    commit: &MlsMessageOut,
+) -> StagedCommit {
+    let message = MlsMessageIn::from(commit.clone())
+        .into_protocol_message()
+        .unwrap();
+    match group
+        .process_message(provider, message)
+        .expect("could not process the commit")
+        .into_content()
+    {
+        ProcessedMessageContent::StagedCommitMessage(staged_commit) => *staged_commit,
+        other => panic!("expected a staged commit, got {other:?}"),
+    }
+}
+
+// A StagedCommit that was not staged in the group's current epoch is refused
+// before the group changes. Bob and Charlie commit concurrently and Alice
+// stages both commits, Bob's twice. Once Bob's commit is merged, neither
+// Charlie's losing commit nor the second copy of Bob's may be merged.
+#[openmls_test::openmls_test]
+fn merge_staged_commit_from_other_epoch() {
+    let alice_party = CorePartyState::<Provider>::new("alice");
+    let bob_party = CorePartyState::<Provider>::new("bob");
+    let charlie_party = CorePartyState::<Provider>::new("charlie");
+
+    let alice_pre_group = alice_party.generate_pre_group(ciphersuite);
+    let bob_pre_group = bob_party.generate_pre_group(ciphersuite);
+    let charlie_pre_group = charlie_party.generate_pre_group(ciphersuite);
+
+    // Public messages, so that Alice can process Bob's commit twice.
+    let mls_group_create_config = MlsGroupCreateConfig::builder()
+        .ciphersuite(ciphersuite)
+        .use_ratchet_tree_extension(true)
+        .wire_format_policy(PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .build();
+    let mls_group_join_config = mls_group_create_config.join_config().clone();
+
+    let group_id = GroupId::from_slice(b"test");
+    let mut group_state =
+        GroupState::new_from_party(group_id, alice_pre_group, mls_group_create_config).unwrap();
+    group_state
+        .add_member(AddMemberConfig {
+            adder: "alice",
+            addees: vec![bob_pre_group, charlie_pre_group],
+            join_config: mls_group_join_config,
+            tree: None,
+        })
+        .expect("Could not add members");
+
+    let [alice, bob, charlie] = group_state.members_mut(&["alice", "bob", "charlie"]);
+
+    // Bob and Charlie both commit in the same epoch.
+    let bob_commit = bob
+        .group
+        .self_update(
+            &bob.party.core_state.provider,
+            &bob.party.signer,
+            LeafNodeParameters::default(),
+        )
+        .expect("Bob could not commit")
+        .into_commit();
+    let charlie_commit = charlie
+        .group
+        .self_update(
+            &charlie.party.core_state.provider,
+            &charlie.party.signer,
+            LeafNodeParameters::default(),
+        )
+        .expect("Charlie could not commit")
+        .into_commit();
+
+    let alice_provider = &alice.party.core_state.provider;
+    let bob_staged = stage_commit(&mut alice.group, alice_provider, &bob_commit);
+    let bob_staged_again = stage_commit(&mut alice.group, alice_provider, &bob_commit);
+    let charlie_staged = stage_commit(&mut alice.group, alice_provider, &charlie_commit);
+
+    // The DS orders Bob's commit first.
+    alice
+        .group
+        .merge_staged_commit(alice_provider, bob_staged)
+        .expect("Alice could not merge Bob's commit");
+    bob.group
+        .merge_pending_commit(&bob.party.core_state.provider)
+        .expect("Bob could not merge his commit");
+    let epoch_authenticator = alice.group.epoch_authenticator().clone();
+    let ratchet_tree = alice.group.export_ratchet_tree();
+
+    for staged_commit in [charlie_staged, bob_staged_again] {
+        let error = alice
+            .group
+            .merge_staged_commit(alice_provider, staged_commit)
+            .expect_err("Alice merged a commit staged in an earlier epoch");
+        assert_eq!(error, MergeCommitError::WrongEpoch);
+
+        // Neither the group nor its stored copy changed.
+        assert_eq!(alice.group.epoch_authenticator(), &epoch_authenticator);
+        assert_eq!(alice.group.export_ratchet_tree(), ratchet_tree);
+        let stored = MlsGroup::load(alice_provider.storage(), alice.group.group_id())
+            .expect("Could not load Alice's group")
+            .expect("Alice's group is not stored");
+        assert_eq!(stored.epoch_authenticator(), &epoch_authenticator);
+        assert_eq!(stored.export_ratchet_tree(), ratchet_tree);
+    }
+
+    // Alice still follows Bob into the next epoch.
+    let bob_next_commit = bob
+        .group
+        .self_update(
+            &bob.party.core_state.provider,
+            &bob.party.signer,
+            LeafNodeParameters::default(),
+        )
+        .expect("Bob could not commit")
+        .into_commit();
+    bob.group
+        .merge_pending_commit(&bob.party.core_state.provider)
+        .expect("Bob could not merge his commit");
+    let bob_next_staged = stage_commit(&mut alice.group, alice_provider, &bob_next_commit);
+    alice
+        .group
+        .merge_staged_commit(alice_provider, bob_next_staged)
+        .expect("Alice could not merge Bob's next commit");
+    assert_eq!(
+        alice.group.epoch_authenticator(),
+        bob.group.epoch_authenticator()
+    );
+}
