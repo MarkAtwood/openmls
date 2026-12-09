@@ -4451,3 +4451,141 @@ fn commit_with_new_signer_signs_group_info_with_new_signer() {
     )
     .expect("Charlie failed to track the group from the exported GroupInfo");
 }
+
+/// Processes `commit` in `group` and returns the staged commit.
+fn stage_commit<Provider: crate::storage::OpenMlsProvider>(
+    group: &mut MlsGroup,
+    provider: &Provider,
+    commit: &MlsMessageOut,
+) -> StagedCommit {
+    let message = MlsMessageIn::from(commit.clone())
+        .into_protocol_message()
+        .unwrap();
+    match group
+        .process_message(provider, message)
+        .expect("could not process the commit")
+        .into_content()
+    {
+        ProcessedMessageContent::StagedCommitMessage(staged_commit) => *staged_commit,
+        other => panic!("expected a staged commit, got {other:?}"),
+    }
+}
+
+// A proposal processed in one epoch cannot be stored in a later one. Bob
+// proposes an update and Charlie commits concurrently. Alice processes Bob's
+// proposal, then merges Charlie's commit before she stores the proposal. A
+// commit referencing it in the new epoch would be rejected by Bob and Charlie.
+#[openmls_test::openmls_test]
+fn store_pending_proposal_from_earlier_epoch() {
+    let alice_party = CorePartyState::<Provider>::new("alice");
+    let bob_party = CorePartyState::<Provider>::new("bob");
+    let charlie_party = CorePartyState::<Provider>::new("charlie");
+
+    let alice_pre_group = alice_party.generate_pre_group(ciphersuite);
+    let bob_pre_group = bob_party.generate_pre_group(ciphersuite);
+    let charlie_pre_group = charlie_party.generate_pre_group(ciphersuite);
+
+    let mls_group_create_config = MlsGroupCreateConfig::builder()
+        .ciphersuite(ciphersuite)
+        .use_ratchet_tree_extension(true)
+        .build();
+    let mls_group_join_config = mls_group_create_config.join_config().clone();
+
+    let group_id = GroupId::from_slice(b"test");
+    let mut group_state =
+        GroupState::new_from_party(group_id, alice_pre_group, mls_group_create_config).unwrap();
+    group_state
+        .add_member(AddMemberConfig {
+            adder: "alice",
+            addees: vec![bob_pre_group, charlie_pre_group],
+            join_config: mls_group_join_config,
+            tree: None,
+        })
+        .expect("Could not add members");
+
+    let [alice, bob, charlie] = group_state.members_mut(&["alice", "bob", "charlie"]);
+    let alice_provider = &alice.party.core_state.provider;
+
+    let (bob_proposal, _proposal_ref) = bob
+        .group
+        .propose_self_update(
+            &bob.party.core_state.provider,
+            &bob.party.signer,
+            LeafNodeParameters::default(),
+        )
+        .expect("Bob could not propose");
+    let charlie_commit = charlie
+        .group
+        .self_update(
+            &charlie.party.core_state.provider,
+            &charlie.party.signer,
+            LeafNodeParameters::default(),
+        )
+        .expect("Charlie could not commit")
+        .into_commit();
+    charlie
+        .group
+        .merge_pending_commit(&charlie.party.core_state.provider)
+        .expect("Charlie could not merge his commit");
+
+    let message = MlsMessageIn::from(bob_proposal)
+        .into_protocol_message()
+        .unwrap();
+    let ProcessedMessageContent::ProposalMessage(queued_proposal) = alice
+        .group
+        .process_message(alice_provider, message)
+        .expect("Alice could not process Bob's proposal")
+        .into_content()
+    else {
+        panic!("expected a proposal");
+    };
+
+    let charlie_staged = stage_commit(&mut alice.group, alice_provider, &charlie_commit);
+    alice
+        .group
+        .merge_staged_commit(alice_provider, charlie_staged)
+        .expect("Alice could not merge Charlie's commit");
+    let bob_staged = stage_commit(
+        &mut bob.group,
+        &bob.party.core_state.provider,
+        &charlie_commit,
+    );
+    bob.group
+        .merge_staged_commit(&bob.party.core_state.provider, bob_staged)
+        .expect("Bob could not merge Charlie's commit");
+
+    let error = alice
+        .group
+        .store_pending_proposal(alice_provider.storage(), *queued_proposal)
+        .expect_err("Alice stored a proposal from an earlier epoch");
+    assert_eq!(error, StorePendingProposalError::WrongEpoch);
+    assert_eq!(alice.group.pending_proposals().count(), 0);
+    let stored = MlsGroup::load(alice_provider.storage(), alice.group.group_id())
+        .expect("Could not load Alice's group")
+        .expect("Alice's group is not stored");
+    assert_eq!(stored.pending_proposals().count(), 0);
+
+    // Alice's next commit is still accepted by the others.
+    let alice_commit = alice
+        .group
+        .commit_builder()
+        .consume_proposal_store(true)
+        .load_psks(alice_provider.storage())
+        .expect("Could not load PSKs")
+        .build(alice_provider.crypto(), &alice.party.signer, |_| true)
+        .expect("Could not build the commit")
+        .stage_commit(alice_provider)
+        .expect("Could not stage the commit")
+        .into_commit();
+    for member in [bob, charlie] {
+        let staged = stage_commit(
+            &mut member.group,
+            &member.party.core_state.provider,
+            &alice_commit,
+        );
+        member
+            .group
+            .merge_staged_commit(&member.party.core_state.provider, staged)
+            .expect("Could not merge Alice's commit");
+    }
+}

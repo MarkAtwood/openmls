@@ -7,6 +7,7 @@ use errors::CommitToPendingProposalsError;
 use errors::MergePendingCommitError;
 #[cfg(feature = "extensions-draft")]
 use errors::ResolveAppDataCommitError;
+use errors::StorePendingProposalError;
 use openmls_traits::crypto::OpenMlsCrypto;
 #[cfg(any(not(feature = "virtual-clients-draft"), feature = "test-utils", test))]
 use openmls_traits::signatures::Signer;
@@ -442,15 +443,26 @@ impl MlsGroup {
     }
 
     /// Stores a standalone proposal in the internal [ProposalStore]
+    ///
+    /// Returns [`StorePendingProposalError::WrongEpoch`], and stores nothing,
+    /// if the proposal was not sent in the group's current epoch, for example
+    /// because a commit was merged after the proposal was processed.
     #[openmls_traits::maybe_async]
     pub async fn store_pending_proposal<Storage: StorageProvider>(
         &mut self,
         storage: &Storage,
         proposal: QueuedProposal,
-    ) -> Result<(), Storage::Error> {
+    ) -> Result<(), StorePendingProposalError<Storage::Error>> {
+        // A proposal can only be committed in the epoch it was sent in. A
+        // commit referencing it in a later epoch is rejected by the other
+        // members.
+        if proposal.epoch().is_some_and(|epoch| epoch != self.epoch()) {
+            return Err(StorePendingProposalError::WrongEpoch);
+        }
         storage
             .queue_proposal(self.group_id(), &proposal.proposal_reference(), &proposal)
-            .await?;
+            .await
+            .map_err(StorePendingProposalError::StorageError)?;
         // Store the proposal in in the internal ProposalStore
         self.proposal_store_mut().add(proposal);
 

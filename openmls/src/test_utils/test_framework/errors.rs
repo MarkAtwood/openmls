@@ -86,6 +86,9 @@ pub enum ClientError<StorageError> {
     /// See [`MergeCommitError`] for more details.
     #[error(transparent)]
     MergeCommitError(#[from] MergeCommitError<StorageError>),
+    /// See [`StorePendingProposalError`] for more details.
+    #[error(transparent)]
+    StorePendingProposalError(#[from] StorePendingProposalError<StorageError>),
     /// See `StorageError` for more details.
     #[error(transparent)]
     KeyStoreError(#[from] StorageError),
