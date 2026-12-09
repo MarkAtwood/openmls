@@ -2160,6 +2160,99 @@ fn test_valsem111() {
         .expect("Unexpected error.");
 }
 
+/// Update Proposal:
+/// A Commit must not contain multiple Update proposals for the same member
+/// (RFC 9420, Section 12.2).
+#[openmls_test::openmls_test]
+fn test_duplicate_member_update() {
+    let alice_provider = &Provider::default();
+    let bob_provider = &Provider::default();
+
+    let ProposalValidationTestSetup {
+        mut alice_group,
+        alice_credential_with_key_and_signer,
+        mut bob_group,
+        bob_credential_with_key_and_signer,
+    } = validation_test_setup(
+        PURE_PLAINTEXT_WIRE_FORMAT_POLICY,
+        ciphersuite,
+        alice_provider,
+        bob_provider,
+    );
+
+    // Bob proposes to update his leaf twice and Alice stores both proposals.
+    let mut update_refs = Vec::new();
+    for _ in 0..2 {
+        let (update, update_ref) = bob_group
+            .propose_self_update(
+                bob_provider,
+                &bob_credential_with_key_and_signer.signer,
+                LeafNodeParameters::default(),
+            )
+            .expect("error creating update proposal");
+        update_refs.push(update_ref);
+
+        let processed = alice_group
+            .process_message(alice_provider, update.into_protocol_message().unwrap())
+            .expect("error processing update proposal");
+        let ProcessedMessageContent::ProposalMessage(queued_proposal) = processed.into_content()
+        else {
+            panic!("Expected a proposal.");
+        };
+        alice_group
+            .store_pending_proposal(alice_provider.storage(), *queued_proposal)
+            .expect("error writing to storage");
+    }
+
+    // Alice only commits to one of the two Update proposals.
+    let (commit, _welcome, _group_info) = alice_group
+        .commit_to_pending_proposals(alice_provider, &alice_credential_with_key_and_signer.signer)
+        .expect("error creating commit");
+
+    let plaintext = MlsMessageIn::tls_deserialize_exact(commit.tls_serialize_detached().unwrap())
+        .expect("Could not deserialize message.")
+        .into_plaintext()
+        .expect("Message was not a plaintext.");
+    let FramedContentBody::Commit(commit_content) = plaintext.content() else {
+        panic!("Unexpected content type.");
+    };
+    let committed = commit_content.proposals.as_slice();
+    assert_eq!(committed.len(), 1);
+    let missing_update_ref = update_refs
+        .into_iter()
+        .map(ProposalOrRef::reference)
+        .find(|update_ref| !committed.contains(update_ref))
+        .expect("Alice committed both Update proposals");
+
+    // Add the other Update proposal by reference.
+    let original_plaintext = plaintext.clone();
+    let verifiable_plaintext = insert_proposal_and_resign(
+        alice_provider,
+        ciphersuite,
+        vec![missing_update_ref],
+        plaintext,
+        &original_plaintext,
+        &alice_group,
+        &alice_credential_with_key_and_signer.signer,
+    );
+
+    let err = bob_group
+        .process_message(bob_provider, ProtocolMessage::from(verifiable_plaintext))
+        .expect_err("Could process a commit with two Update proposals for one member.");
+
+    assert_eq!(
+        err,
+        ProcessMessageError::InvalidCommit(StageCommitError::ProposalValidationError(
+            ProposalValidationError::DuplicateMemberUpdate
+        ))
+    );
+
+    // Positive case
+    bob_group
+        .process_message(bob_provider, ProtocolMessage::from(original_plaintext))
+        .expect("Unexpected error.");
+}
+
 /// ValSem112
 /// Update Proposal:
 /// The sender of a standalone update proposal must be of type member

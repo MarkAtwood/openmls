@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): Staging a commit now fails with `ProposalValidationError::DuplicateMemberUpdate` when the commit contains more than one Update proposal from the same member (RFC 9420 §12.2). Previously such a commit was accepted.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added
