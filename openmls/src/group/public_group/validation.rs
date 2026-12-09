@@ -478,6 +478,8 @@ impl PublicGroup {
     /// Validate Remove proposals. This function implements the following checks:
     ///  - ValSem107: Remove Proposal: Removed member must be unique among proposals
     ///  - ValSem108: Remove Proposal: Removed member must be an existing group member
+    ///  - SelfRemove Proposal: The sender must not also be removed or updated by
+    ///    another proposal
     pub(crate) fn validate_remove_proposals(
         &self,
         proposal_queue: &ProposalQueue,
@@ -518,6 +520,19 @@ impl PublicGroup {
             // removed node can not be blank
             if self.treesync().leaf(removed).is_none() {
                 return Err(ProposalValidationError::UnknownMemberRemoval);
+            }
+        }
+
+        // A SelfRemove proposal is treated like a Remove proposal for its
+        // sender (draft-ietf-mls-extensions, Section 6.3.1), so its sender must
+        // not be the target of another Remove or Update proposal either.
+        // https://validation.openmls.tech/#valn0304
+        let self_removed = proposal_queue
+            .filtered_by_type(ProposalType::SelfRemove)
+            .filter_map(|self_remove| self_remove.sender().as_member());
+        for removed in self_removed {
+            if !removes_set.insert(removed) || updates_set.contains(&removed) {
+                return Err(ProposalValidationError::DuplicateMemberRemoval);
             }
         }
 
