@@ -103,6 +103,9 @@ struct ExternalCommitInfo {
     /// parameters and rejects parameters that pin a different credential.
     credential: CredentialWithKey,
     wire_format_policy: WireFormatPolicy,
+    /// Whether finalizing the external commit may replace a stored group with
+    /// the same ID.
+    replace_old_group: bool,
 }
 
 #[derive(Debug, Default)]
@@ -181,6 +184,8 @@ pub struct Complete {
     result: CreateCommitResult,
     // Only for external commits
     original_wire_format_policy: Option<WireFormatPolicy>,
+    // Only for external commits
+    replace_old_group: bool,
 }
 
 /// The [`CommitBuilder`] is used to easily and dynamically build commit messages.
@@ -1466,6 +1471,10 @@ impl<'a, G: BorrowMut<MlsGroup>> CommitBuilder<'a, LoadedPsks, G> {
                 .external_commit_info
                 .as_ref()
                 .map(|info| info.wire_format_policy),
+            replace_old_group: cur_stage
+                .external_commit_info
+                .as_ref()
+                .is_some_and(|info| info.replace_old_group),
         }))
     }
 
@@ -1532,6 +1541,7 @@ impl CommitBuilder<'_, Complete, &mut MlsGroup> {
                 Complete {
                     result: create_commit_result,
                     original_wire_format_policy: _,
+                    replace_old_group: _,
                 },
             ..
         } = self;

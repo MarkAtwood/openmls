@@ -236,6 +236,7 @@ fn test_valsem242() {
         .unwrap();
 
     let (_, public_message_commit) = MlsGroup::external_commit_builder()
+        .replace_old_group()
         .with_config(alice_group.configuration().clone())
         .build_group(
             bob_provider,
@@ -856,6 +857,7 @@ fn test_external_commit_duplicate_signature_key() {
 
     // Bob builds a valid resync commit that removes his old leaf.
     let (_, public_message_commit) = MlsGroup::external_commit_builder()
+        .replace_old_group()
         .with_config(alice_group.configuration().clone())
         .build_group(
             bob_provider,

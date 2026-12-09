@@ -339,6 +339,13 @@ impl<StorageError> From<ExternalCommitBuilderFinalizeError<StorageError>>
                     "Error merging external commit",
                 ))
             }
+            ExternalCommitBuilderFinalizeError::GroupAlreadyExists => {
+                // This shouldn't happen, since `join_by_external_commit`
+                // replaces any stored group.
+                ExternalCommitError::LibraryError(LibraryError::custom(
+                    "A group with this ID already exists",
+                ))
+            }
         }
     }
 }
@@ -556,6 +563,12 @@ pub enum ExternalCommitBuilderFinalizeError<StorageError> {
     /// Error merging external commit.
     #[error("Error merging external commit.")]
     MergeCommitError(#[from] MergePendingCommitError<StorageError>),
+    /// A group with the same [`GroupId`] is already in storage, and
+    /// [`ExternalCommitBuilder::replace_old_group`] was not set.
+    ///
+    /// [`ExternalCommitBuilder::replace_old_group`]: crate::group::ExternalCommitBuilder::replace_old_group
+    #[error("A group with this [`GroupId`] already exists.")]
+    GroupAlreadyExists,
 }
 
 /// Validation error

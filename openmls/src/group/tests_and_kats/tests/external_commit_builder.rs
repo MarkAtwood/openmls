@@ -351,6 +351,7 @@ fn external_commit_after_self_remove() {
         .unwrap();
 
     let (bob_group, commit_message_bundle) = MlsGroup::external_commit_builder()
+        .replace_old_group()
         .with_proposals(vec![*self_remove_proposal])
         .with_config(join_group_config)
         .build_group(
