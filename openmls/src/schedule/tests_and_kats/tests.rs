@@ -193,6 +193,46 @@ fn test_psks_resumption_application_no_group() {
     assert_eq!(error, PskError::NotAllowed);
 }
 
+// A storage error while loading an external PSK is reported as such, not as a
+// missing PSK.
+#[openmls_test::openmls_test]
+fn test_psks_storage_error() {
+    use std::{cell::RefCell, collections::HashMap};
+
+    use crate::{
+        group::tests_and_kats::utils::storage_error::{TestStorageError, TestStorageProvider},
+        schedule::errors::PskError,
+    };
+
+    let provider = &Provider::default();
+
+    let psk_id = PreSharedKeyId::new(
+        ciphersuite,
+        provider.crypto(),
+        Psk::External(ExternalPsk::new(b"psk".to_vec())),
+    )
+    .unwrap();
+    psk_id.store(provider, b"secret").unwrap();
+
+    let storage = TestStorageProvider {
+        delegate: provider.storage(),
+        errors: RefCell::new(HashMap::from([(
+            "psk",
+            vec![TestStorageError::Injected("reading psk")],
+        )])),
+    };
+
+    let error = load_psks(
+        &storage,
+        &ResumptionPskStore::new(1024),
+        None,
+        None,
+        &[psk_id],
+    )
+    .expect_err("expected the storage error to surface");
+    assert_eq!(error, PskError::Storage);
+}
+
 #[openmls_test::openmls_test]
 fn test_psks_resumption_application_other_group() {
     use crate::schedule::errors::PskError;
