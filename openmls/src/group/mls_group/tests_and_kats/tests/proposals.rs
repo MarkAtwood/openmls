@@ -275,6 +275,53 @@ fn proposal_queue_order() {
     assert_eq!(proposal_collection[1].proposal(), &proposal_add_alice1);
 }
 
+/// Test that a Commit listing the same proposal twice is rejected, both by
+/// reference and inline, instead of being deduplicated (RFC 9420, Section
+/// 12.2).
+#[openmls_test::openmls_test]
+fn proposal_queue_rejects_duplicate_proposals() {
+    let provider = &Provider::default();
+    let committer = Sender::build_member(LeafNodeIndex::new(0));
+    let remove = Proposal::remove(RemoveProposal {
+        removed: LeafNodeIndex::new(1),
+    });
+
+    // Another member proposed the Remove, so the committer can commit it by
+    // reference.
+    let queued_remove = QueuedProposal::from_proposal_and_sender(
+        ciphersuite,
+        provider.crypto(),
+        remove.clone(),
+        &Sender::build_member(LeafNodeIndex::new(2)),
+    )
+    .expect("Could not create QueuedProposal.");
+    let remove_ref = queued_remove.proposal_reference();
+    let proposal_store = ProposalStore::from_queued_proposal(queued_remove);
+
+    let by_reference = vec![
+        ProposalOrRef::reference(remove_ref.clone()),
+        ProposalOrRef::reference(remove_ref),
+    ];
+    let inline = vec![
+        ProposalOrRef::proposal(remove.clone()),
+        ProposalOrRef::proposal(remove),
+    ];
+
+    for committed_proposals in [by_reference, inline] {
+        let result = ProposalQueue::from_committed_proposals(
+            ciphersuite,
+            provider.crypto(),
+            committed_proposals,
+            &proposal_store,
+            &committer,
+        );
+        assert_eq!(
+            result.err(),
+            Some(FromCommittedProposalsError::DuplicateProposal)
+        );
+    }
+}
+
 /// Test that member-specific proposals are returned in ascending leaf order.
 #[openmls_test::openmls_test]
 fn proposal_queue_member_specific_order() {
