@@ -410,6 +410,7 @@ impl DecryptionRatchet {
 
 /// The change to a [`DecryptionRatchet`] that marks one generation as used,
 /// computed by [`DecryptionRatchet::peek`].
+#[cfg_attr(any(feature = "test-utils", test), derive(Clone, PartialEq))]
 pub(crate) enum PeekedGeneration {
     /// The generation is at or after the head. The ratchet moves its head to
     /// `ratchet_head` and keeps the skipped secrets that fit into its window.

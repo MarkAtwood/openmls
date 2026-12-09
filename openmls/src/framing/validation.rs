@@ -589,6 +589,11 @@ impl ProcessedMessage {
         &self.content
     }
 
+    /// Returns a mutable reference to the content of the message.
+    pub(crate) fn content_mut(&mut self) -> &mut ProcessedMessageContent {
+        &mut self.content
+    }
+
     /// Returns the content of the message and consumes the message.
     pub fn into_content(self) -> ProcessedMessageContent {
         self.content

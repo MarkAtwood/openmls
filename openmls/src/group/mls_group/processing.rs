@@ -57,7 +57,9 @@ pub(crate) enum UnprotectedMessage {
 
 /// A sender ratchet change from decrypting a PrivateMessage and the epoch of
 /// the secret tree it belongs to. It must only be applied once the message is
-/// processed successfully.
+/// processed successfully, and for a Commit only once the Commit is merged.
+#[derive(Debug)]
+#[cfg_attr(any(feature = "test-utils", test), derive(Clone, PartialEq))]
 pub(crate) struct EpochRatchetUpdate {
     epoch: GroupEpoch,
     update: PendingRatchetUpdate,
@@ -183,6 +185,9 @@ pub struct UnresolvedAppDataCommit {
     lifetime_policy: LeafNodeLifetimePolicy,
     #[cfg(feature = "virtual-clients-draft")]
     vc_commit_material: Option<crate::components::vc_derivation_info::VcCommitMaterial>,
+    /// The handshake ratchet change from decrypting the commit, handed on to
+    /// the [`StagedCommit`] so that it is applied when the commit is merged.
+    ratchet_update: Option<EpochRatchetUpdate>,
 }
 
 #[cfg(feature = "extensions-draft")]
@@ -201,6 +206,7 @@ impl UnresolvedAppDataCommit {
             lifetime_policy,
             #[cfg(feature = "virtual-clients-draft")]
             vc_commit_material: None,
+            ratchet_update: None,
         }
     }
 
@@ -517,7 +523,7 @@ impl MlsGroup {
     pub async fn merge_staged_commit<Provider: OpenMlsProvider>(
         &mut self,
         provider: &Provider,
-        staged_commit: StagedCommit,
+        mut staged_commit: StagedCommit,
     ) -> Result<(), MergeCommitError<Provider::StorageError>> {
         // A commit containing a ReInit proposal reinitializes the group: once
         // merged, the group is suspended (RFC 9420 §11.2). Detect it before
@@ -590,6 +596,15 @@ impl MlsGroup {
                         MergeCommitError::StorageError(e)
                     })?;
             }
+        }
+
+        // A commit received as a PrivateMessage used a handshake ratchet
+        // generation of the current epoch. It is consumed now, and not when
+        // the commit was processed, so that the commit can be processed again
+        // if it is never merged.
+        if let Some(ratchet_update) = staged_commit.ratchet_update.take() {
+            self.apply_staged_commit_ratchet_update(provider, ratchet_update)
+                .await?;
         }
 
         // Merge staged commit
@@ -852,21 +867,26 @@ impl MlsGroup {
         #[cfg(feature = "virtual-clients-draft")]
         let vc_commit_material = unresolved_commit.vc_commit_material;
 
+        let ratchet_update = unresolved_commit.ratchet_update;
+
         let (old_epoch_keypairs, leaf_node_keypairs) = self
             .read_decryption_keypairs(provider, &self.own_leaf_nodes)
             .await?;
 
-        self.stage_commit_with_app_data_updates(
-            &content,
-            old_epoch_keypairs,
-            leaf_node_keypairs,
-            app_data_dict_updates,
-            provider,
-            lifetime_policy,
-            #[cfg(feature = "virtual-clients-draft")]
-            vc_commit_material,
-        )
-        .await
+        let mut staged_commit = self
+            .stage_commit_with_app_data_updates(
+                &content,
+                old_epoch_keypairs,
+                leaf_node_keypairs,
+                app_data_dict_updates,
+                provider,
+                lifetime_policy,
+                #[cfg(feature = "virtual-clients-draft")]
+                vc_commit_material,
+            )
+            .await?;
+        staged_commit.ratchet_update = ratchet_update;
+        Ok(staged_commit)
     }
 
     /// Resolves a [`ProcessedMessage`] carrying an
@@ -924,7 +944,10 @@ impl MlsGroup {
     ///    private keys from the direct path
     ///  - ValSem205
     ///
-    /// Applies and persists `ratchet_update` only if processing succeeds.
+    /// Applies and persists `ratchet_update` only if processing succeeds. For
+    /// a Commit, `ratchet_update` is instead carried by the [`StagedCommit`]
+    /// and applied when the commit is merged, so that a commit that is never
+    /// merged can be processed again, e.g. after the process stops.
     #[openmls_traits::maybe_async]
     pub(crate) async fn process_unverified_message<Provider: OpenMlsProvider>(
         &mut self,
@@ -945,12 +968,21 @@ impl MlsGroup {
             lifetime_policy,
         )?;
 
-        let processed = self
+        let mut processed = self
             .process_verified_message(provider, verified, lifetime_policy)
             .await?;
 
         if let Some(ratchet_update) = ratchet_update {
-            self.apply_ratchet_update(provider, ratchet_update).await?;
+            match processed.content_mut() {
+                ProcessedMessageContent::StagedCommitMessage(staged_commit) => {
+                    staged_commit.ratchet_update = Some(ratchet_update);
+                }
+                #[cfg(feature = "extensions-draft")]
+                ProcessedMessageContent::UnresolvedAppDataCommit(unresolved_commit) => {
+                    unresolved_commit.ratchet_update = Some(ratchet_update);
+                }
+                _ => self.apply_ratchet_update(provider, ratchet_update).await?,
+            }
         }
 
         Ok(processed)
@@ -964,13 +996,7 @@ impl MlsGroup {
         provider: &Provider,
         ratchet_update: EpochRatchetUpdate,
     ) -> Result<(), ProcessMessageError<Provider::StorageError>> {
-        let sender_ratchet_configuration = *self.configuration().sender_ratchet_configuration();
-        self.message_secrets_for_epoch_mut(ratchet_update.epoch)
-            .and_then(|message_secrets| {
-                message_secrets
-                    .secret_tree_mut()
-                    .apply_decryption_update(ratchet_update.update, &sender_ratchet_configuration)
-            })
+        self.apply_ratchet_update_in_memory(ratchet_update)
             .map_err(|_| {
                 LibraryError::custom("Message secrets of a decrypted message are missing")
             })?;
@@ -979,6 +1005,48 @@ impl MlsGroup {
             .write_message_secrets(self.group_id(), &self.message_secrets_store)
             .await
             .map_err(ProcessMessageError::StorageError)
+    }
+
+    /// Applies a sender ratchet change to the secret tree of its epoch,
+    /// without persisting it.
+    fn apply_ratchet_update_in_memory(
+        &mut self,
+        ratchet_update: EpochRatchetUpdate,
+    ) -> Result<(), SecretTreeError> {
+        let sender_ratchet_configuration = *self.configuration().sender_ratchet_configuration();
+        self.message_secrets_for_epoch_mut(ratchet_update.epoch)
+            .and_then(|message_secrets| {
+                message_secrets
+                    .secret_tree_mut()
+                    .apply_decryption_update(ratchet_update.update, &sender_ratchet_configuration)
+            })
+    }
+
+    /// Applies the handshake ratchet change carried by a received
+    /// [`StagedCommit`] that is about to be merged, and persists the message
+    /// secrets.
+    ///
+    /// Handshake messages are only accepted for the current epoch, so after
+    /// the merge nothing decrypts with this ratchet again; applying the change
+    /// only deletes the consumed key. If the ratchet has moved since the
+    /// commit was processed (another handshake message from the same sender
+    /// was processed in between), the change no longer applies and is
+    /// dropped rather than failing a valid merge.
+    #[openmls_traits::maybe_async]
+    async fn apply_staged_commit_ratchet_update<Provider: OpenMlsProvider>(
+        &mut self,
+        provider: &Provider,
+        ratchet_update: EpochRatchetUpdate,
+    ) -> Result<(), MergeCommitError<Provider::StorageError>> {
+        if let Err(e) = self.apply_ratchet_update_in_memory(ratchet_update) {
+            log::warn!("Dropping the stale ratchet update of a staged commit: {e:?}");
+            return Ok(());
+        }
+        provider
+            .storage()
+            .write_message_secrets(self.group_id(), &self.message_secrets_store)
+            .await
+            .map_err(MergeCommitError::StorageError)
     }
 
     #[openmls_traits::maybe_async]
@@ -1133,6 +1201,7 @@ impl MlsGroup {
                             lifetime_policy,
                             #[cfg(feature = "virtual-clients-draft")]
                             vc_commit_material,
+                            ratchet_update: None,
                         };
                         return Ok(ProcessedMessage::new(
                             self.group_id().clone(),

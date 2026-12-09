@@ -588,3 +588,61 @@ fn rejected_messages_leave_message_secrets_unchanged() {
         .ensure_persistence(bob_provider.storage())
         .unwrap();
 }
+
+/// A Commit sent as a PrivateMessage takes effect only when it is merged. If
+/// the receiver stops after processing it and before merging it, the stored
+/// state must still accept the redelivered Commit.
+#[openmls_test::openmls_test]
+fn unmerged_private_commit_can_be_processed_again_after_reload() {
+    let Members {
+        alice_provider,
+        alice_signer,
+        mut alice_group,
+        bob_provider,
+        mut bob_group,
+        ..
+    } = setup::<Provider>(ciphersuite);
+
+    let commit = alice_group
+        .self_update(
+            &alice_provider,
+            &alice_signer,
+            LeafNodeParameters::default(),
+        )
+        .unwrap()
+        .into_commit()
+        .into_protocol_message()
+        .unwrap();
+    alice_group.merge_pending_commit(&alice_provider).unwrap();
+    assert!(matches!(commit, ProtocolMessage::PrivateMessage(_)));
+
+    // Bob processes the Commit, then loses the staged commit (e.g. because the
+    // process stops) and reloads the group from storage.
+    let ProcessedMessageContent::StagedCommitMessage(_) = bob_group
+        .process_message(&bob_provider, commit.clone())
+        .unwrap()
+        .into_content()
+    else {
+        panic!("expected a commit");
+    };
+    let group_id = bob_group.group_id().clone();
+    drop(bob_group);
+    let mut bob_group = MlsGroup::load(bob_provider.storage(), &group_id)
+        .unwrap()
+        .unwrap();
+
+    let ProcessedMessageContent::StagedCommitMessage(staged_commit) = bob_group
+        .process_message(&bob_provider, commit.clone())
+        .unwrap()
+        .into_content()
+    else {
+        panic!("expected a commit");
+    };
+    bob_group
+        .merge_staged_commit(&bob_provider, *staged_commit)
+        .unwrap();
+    assert_eq!(
+        bob_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+}

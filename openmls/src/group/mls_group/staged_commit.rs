@@ -966,6 +966,13 @@ pub struct StagedCommit {
     #[cfg(feature = "virtual-clients-draft")]
     #[serde(default)]
     pub(super) marks_new_vc_derivation_epoch: bool,
+    /// The handshake ratchet change from decrypting a commit received as a
+    /// PrivateMessage, applied when the commit is merged. It is not
+    /// serialized: without it, the merge only keeps the used handshake key in
+    /// the previous epoch's secrets, which never decrypt handshake messages
+    /// again.
+    #[serde(skip)]
+    pub(super) ratchet_update: Option<super::processing::EpochRatchetUpdate>,
 }
 
 impl StagedCommit {
@@ -985,6 +992,7 @@ impl StagedCommit {
             vc_derivation_epoch_id,
             #[cfg(feature = "virtual-clients-draft")]
             marks_new_vc_derivation_epoch: false,
+            ratchet_update: None,
         }
     }
 

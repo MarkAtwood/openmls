@@ -324,6 +324,7 @@ impl DualUseRatchet {
 
 /// The change to a [`DualUseRatchet`] that marks one generation as used,
 /// computed by [`DualUseRatchet::peek`].
+#[cfg_attr(any(feature = "test-utils", test), derive(Clone, PartialEq))]
 pub(crate) enum PeekedDualUseGeneration {
     /// The generation is at or after the head. The ratchet moves its head to
     /// `ratchet_head` and retains the skipped secrets that fit into its window.
