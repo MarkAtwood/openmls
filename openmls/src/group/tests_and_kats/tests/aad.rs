@@ -248,6 +248,18 @@ fn test_set_aad() {
     }
 }
 
+/// Returns the AAD of `message`, a PrivateMessage this client sent. Processing
+/// the echo doesn't return it: the sender can't decrypt its own PrivateMessage,
+/// so nothing authenticates the AAD of the echo.
+fn sent_aad(message: &MlsMessageOut) -> Vec<u8> {
+    let Some(ProtocolMessage::PrivateMessage(private_message)) =
+        message.clone().into_protocol_message()
+    else {
+        panic!("Expected a PrivateMessage.");
+    };
+    private_message.aad().to_vec()
+}
+
 // Tests for individual functions that call reset_add()
 
 #[openmls_test::openmls_test]
@@ -268,18 +280,7 @@ fn test_aad_stage_commit() {
 
     assert_eq!(group.aad(), b"");
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(message_bundle.commit()), TEST_AAD);
 }
 
 const BUILDER_AAD: &[u8] = b"CommitBuilder AAD";
@@ -315,18 +316,7 @@ fn test_aad_stage_commit_with_aad_overrides_group_aad() {
     // The group's AAD was ignored for this commit, but it was still reset.
     assert_eq!(group.aad(), b"");
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), BUILDER_AAD);
+    assert_eq!(sent_aad(message_bundle.commit()), BUILDER_AAD);
 }
 
 /// The AAD passed to `CommitBuilder::with_aad` applies to that commit only. It
@@ -349,17 +339,7 @@ fn test_aad_stage_commit_with_aad_is_not_sticky() {
 
     assert_eq!(group.aad(), b"");
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-    assert_eq!(processed_message.aad(), BUILDER_AAD);
+    assert_eq!(sent_aad(message_bundle.commit()), BUILDER_AAD);
 
     group.merge_pending_commit(provider).unwrap();
 
@@ -374,18 +354,7 @@ fn test_aad_stage_commit_with_aad_is_not_sticky() {
         .stage_commit(provider)
         .unwrap();
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), b"");
+    assert_eq!(sent_aad(message_bundle.commit()), b"");
 }
 
 /// A commit built without `with_aad` keeps using the group's AAD, which is
@@ -409,18 +378,7 @@ fn test_aad_stage_commit_without_with_aad_uses_group_aad() {
 
     assert_eq!(group.aad(), b"");
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(message_bundle.commit()), TEST_AAD);
 }
 
 /// On a failing `stage_commit`, neither the group's AAD nor the builder's AAD
@@ -489,18 +447,7 @@ fn test_aad_stage_commit_with_group_info() {
         .group_info()
         .expect("expected group info in commit");
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(message_bundle.commit()), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -530,18 +477,7 @@ fn test_aad_stage_commit_with_welcome() {
         .welcome()
         .expect("expected welcome message in commit");
 
-    let processed_message = group
-        .process_message(
-            provider,
-            message_bundle
-                .commit()
-                .clone()
-                .into_protocol_message()
-                .unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(message_bundle.commit()), TEST_AAD);
 
     StagedWelcome::new_from_welcome(bob_provider, group.configuration(), welcome.clone(), None)
         .expect("expected valid welcome")
@@ -562,11 +498,7 @@ fn test_aad_create_application_message() {
 
     assert_eq!(group.aad(), b"");
 
-    let processed_message = group
-        .process_message(provider, message_bundle.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&message_bundle), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -583,11 +515,7 @@ fn test_aad_propose_add() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, message_bundle.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&message_bundle), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -604,11 +532,7 @@ fn test_aad_add_members() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, commit.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&commit), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -625,11 +549,7 @@ fn test_aad_add_members_without_update() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, commit.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&commit), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -830,11 +750,7 @@ fn test_aad_propose_add_by_value() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, message_bundle.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&message_bundle), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -855,11 +771,7 @@ fn test_aad_propose_group_context_extensions() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, message.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&message), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -877,14 +789,7 @@ fn test_aad_self_update() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(
-            provider,
-            commit.into_commit().into_protocol_message().unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(commit.commit()), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -910,14 +815,7 @@ fn test_aad_self_update_with_new_signer() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(
-            provider,
-            commit.into_commit().into_protocol_message().unwrap(),
-        )
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(commit.commit()), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -935,11 +833,7 @@ fn test_aad_propose_self_update() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, proposal.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&proposal), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]
@@ -970,11 +864,7 @@ fn test_aad_propose_self_update_with_new_signer() {
 
     assert_eq!(group.aad(), b"");
 
-    let alice_processed_message = group
-        .process_message(provider, proposal.into_protocol_message().unwrap())
-        .unwrap();
-
-    assert_eq!(alice_processed_message.aad(), TEST_AAD);
+    assert_eq!(sent_aad(&proposal), TEST_AAD);
 }
 
 #[openmls_test::openmls_test]

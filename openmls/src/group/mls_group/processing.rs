@@ -49,10 +49,7 @@ pub(crate) enum UnprotectedMessage {
     /// content cannot be decrypted; callers should surface
     /// [`ProcessedMessageContent::OwnPrivateMessage`] and skip further
     /// processing.
-    OwnPrivateMessage {
-        epoch: GroupEpoch,
-        authenticated_data: Vec<u8>,
-    },
+    OwnPrivateMessage { epoch: GroupEpoch },
 }
 
 /// A sender ratchet change from decrypting a PrivateMessage and the epoch of
@@ -300,29 +297,20 @@ impl MlsGroup {
             }
             // The content cannot be decrypted and the sender claim is unauthenticated,
             // so we surface OwnPrivateMessage and skip all further processing.
-            UnprotectedMessage::OwnPrivateMessage {
-                epoch,
-                authenticated_data,
-            } => {
+            // No AEAD covers the authenticated data either, so we don't return
+            // it.
+            UnprotectedMessage::OwnPrivateMessage { epoch } => {
                 let credential = self.credential()?.clone();
-                #[cfg_attr(not(feature = "extensions-draft"), allow(unused_mut))]
-                let mut processed = ProcessedMessage::new(
+                Ok(ProcessedMessage::new(
                     self.group_id().clone(),
                     epoch,
                     Sender::Member(self.own_leaf_index()),
-                    authenticated_data,
+                    Vec::new(),
                     ProcessedMessageContent::OwnPrivateMessage,
                     credential,
                     #[cfg(feature = "virtual-clients-draft")]
                     None,
-                );
-                #[cfg(feature = "extensions-draft")]
-                if self.context().safe_aad_required() {
-                    processed
-                        .try_attach_safe_aad()
-                        .map_err(|_| ProcessMessageError::MalformedSafeAad)?;
-                }
-                Ok(processed)
+                ))
             }
         }
     }
@@ -419,14 +407,8 @@ impl MlsGroup {
             } => (message, ratchet_update),
             // Own private messages short-circuit here: there is no content
             // to parse or verify.
-            InboundDecryptionResult::OwnPrivateMessage {
-                epoch,
-                authenticated_data,
-            } => {
-                return Ok(UnprotectedMessage::OwnPrivateMessage {
-                    epoch,
-                    authenticated_data,
-                });
+            InboundDecryptionResult::OwnPrivateMessage { epoch } => {
+                return Ok(UnprotectedMessage::OwnPrivateMessage { epoch });
             }
         };
 

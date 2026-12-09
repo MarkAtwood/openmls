@@ -76,12 +76,10 @@ pub(crate) enum InboundDecryptionResult {
         ratchet_update: Option<PendingRatchetUpdate>,
     },
     /// A private message whose sender data claims this client's own leaf.
-    /// Carries the plaintext framing fields needed to build the
-    /// [`ProcessedMessage`], since the content itself cannot be decrypted.
-    OwnPrivateMessage {
-        epoch: GroupEpoch,
-        authenticated_data: Vec<u8>,
-    },
+    /// Carries the epoch needed to build the [`ProcessedMessage`], since the
+    /// content itself cannot be decrypted. The authenticated data is not
+    /// carried: without decrypting the content, nothing authenticates it.
+    OwnPrivateMessage { epoch: GroupEpoch },
 }
 
 impl InboundDecryptionResult {
@@ -196,7 +194,6 @@ impl DecryptedMessage {
         if short_circuit_own {
             return Ok(InboundDecryptionResult::OwnPrivateMessage {
                 epoch: ciphertext.epoch(),
-                authenticated_data: ciphertext.aad().to_vec(),
             });
         }
         #[cfg(feature = "virtual-clients-draft")]
@@ -225,7 +222,6 @@ impl DecryptedMessage {
                 log::debug!("  Own generation {generation} was already confirmed.");
                 return Ok(InboundDecryptionResult::OwnPrivateMessage {
                     epoch: ciphertext.epoch(),
-                    authenticated_data: ciphertext.aad().to_vec(),
                 });
             }
             Err(e) => {
@@ -690,7 +686,9 @@ pub enum ProcessedMessageContent {
     /// back.
     ///
     /// The content cannot be decrypted (the own sender ratchet is
-    /// encryption-only) and the signature cannot be verified.
+    /// encryption-only) and the signature cannot be verified. Since no AEAD
+    /// covers it, the authenticated data of the message is not returned:
+    /// [`ProcessedMessage::aad()`] is empty for this variant.
     ///
     /// Applications should treat this variant as a hint to skip the message.
     /// The content type of the incoming message (application/proposal/commit)
