@@ -3833,6 +3833,116 @@ fn group_replacement() {
         .expect("Bob failed to join the new group despite replace flag.");
 }
 
+// Turning a StagedWelcome into a group checks again that no group with that
+// ID is stored. Alice adds Bob three times in one epoch, with a different
+// KeyPackage each time, and keeps only one of the commits. Bob stages all
+// three Welcomes before he turns any of them into a group.
+#[openmls_test::openmls_test]
+fn staged_welcome_into_existing_group() {
+    let alice_party = CorePartyState::<Provider>::new("alice");
+    let bob_party = CorePartyState::<Provider>::new("bob");
+
+    let alice_pre_group = alice_party.generate_pre_group(ciphersuite);
+    let bob_pre_group = bob_party.generate_pre_group(ciphersuite);
+
+    let mls_group_create_config = MlsGroupCreateConfig::builder()
+        .ciphersuite(ciphersuite)
+        .use_ratchet_tree_extension(true)
+        .build();
+    let mls_group_join_config = mls_group_create_config.join_config().clone();
+
+    let mut alice_group = MlsGroup::new(
+        &alice_party.provider,
+        &alice_pre_group.signer,
+        &mls_group_create_config,
+        alice_pre_group.credential_with_key.clone(),
+    )
+    .expect("Could not create group");
+
+    let mut add_bob = |keep_commit: bool| {
+        let bob_kpb = KeyPackageBundle::generate(
+            &bob_party.provider,
+            &bob_pre_group.signer,
+            ciphersuite,
+            bob_pre_group.credential_with_key.clone(),
+        );
+        let (_commit, welcome, _group_info) = alice_group
+            .add_members(
+                &alice_party.provider,
+                &alice_pre_group.signer,
+                &[bob_kpb.key_package().clone()],
+            )
+            .expect("Could not add Bob");
+        if keep_commit {
+            alice_group
+                .merge_pending_commit(&alice_party.provider)
+                .expect("Could not merge the commit");
+        } else {
+            alice_group
+                .clear_pending_commit(alice_party.provider.storage())
+                .expect("Could not clear the commit");
+        }
+        welcome.into_welcome().unwrap()
+    };
+    let discarded_welcome = add_bob(false);
+    let replacing_welcome = add_bob(false);
+    let welcome = add_bob(true);
+
+    let staged_discarded = StagedWelcome::new_from_welcome(
+        &bob_party.provider,
+        &mls_group_join_config,
+        discarded_welcome,
+        None,
+    )
+    .expect("Could not stage the Welcome");
+    let staged_replacing = StagedWelcome::build_from_welcome(
+        &bob_party.provider,
+        &mls_group_join_config,
+        replacing_welcome,
+    )
+    .expect("Could not process the Welcome")
+    .replace_old_group()
+    .build()
+    .expect("Could not stage the Welcome");
+    let staged =
+        StagedWelcome::new_from_welcome(&bob_party.provider, &mls_group_join_config, welcome, None)
+            .expect("Could not stage the Welcome");
+
+    let bob_group = staged
+        .into_group(&bob_party.provider)
+        .expect("Bob could not join");
+    assert_eq!(
+        bob_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+
+    // The other Welcome must not overwrite the stored group.
+    let error = staged_discarded
+        .into_group(&bob_party.provider)
+        .expect_err("Bob's group was overwritten");
+    assert_eq!(error, WelcomeError::GroupAlreadyExists);
+    let stored = MlsGroup::load(bob_party.provider.storage(), alice_group.group_id())
+        .expect("Could not load Bob's group")
+        .expect("Bob's group is not stored");
+    assert_eq!(
+        stored.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+
+    // A Welcome staged to replace the group does.
+    let replaced = staged_replacing
+        .into_group(&bob_party.provider)
+        .expect("Bob could not replace his group");
+    let stored = MlsGroup::load(bob_party.provider.storage(), alice_group.group_id())
+        .expect("Could not load Bob's group")
+        .expect("Bob's group is not stored");
+    assert_eq!(stored.epoch_authenticator(), replaced.epoch_authenticator());
+    assert_ne!(
+        stored.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+}
+
 // A mismatched `leaf_node_parameters.credential_with_key` vs
 // `new_signer.credential_with_key` on the propose-side yields the new
 // `InvalidLeafNodeParameters` variant.

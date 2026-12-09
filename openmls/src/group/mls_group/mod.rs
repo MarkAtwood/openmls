@@ -1608,6 +1608,10 @@ pub struct StagedWelcome {
     /// If we got a path secret, these are the derived path keys.
     path_keypairs: Option<Vec<EncryptionKeyPair>>,
 
+    /// Whether [`Self::into_group`] may replace a stored group with the same
+    /// group ID.
+    replace_old_group: bool,
+
     /// Whether to join the group as an emulation group of a virtual client. Set
     /// by [`Self::emulation_group`].
     #[cfg(feature = "virtual-clients-draft")]

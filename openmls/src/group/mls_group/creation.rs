@@ -450,6 +450,7 @@ impl ProcessedWelcome {
             verifiable_group_info: self.verifiable_group_info,
             key_material: self.key_material,
             path_keypairs,
+            replace_old_group,
             #[cfg(feature = "virtual-clients-draft")]
             emulation_group: false,
         };
@@ -714,11 +715,27 @@ impl StagedWelcome {
     }
 
     /// Consumes the [`StagedWelcome`] and returns the respective [`MlsGroup`].
+    ///
+    /// Returns [`WelcomeError::GroupAlreadyExists`] if a group with the same
+    /// group ID is stored, unless the [`StagedWelcome`] was built with
+    /// [`JoinBuilder::replace_old_group`].
     #[openmls_traits::maybe_async]
     pub async fn into_group<Provider: OpenMlsProvider>(
         self,
         provider: &Provider,
     ) -> Result<MlsGroup, WelcomeError<Provider::StorageError>> {
+        // The check made when the Welcome was staged does not cover a group
+        // stored since then, for example from another Welcome for the same
+        // group. Check again before anything is stored.
+        if !self.replace_old_group
+            && MlsGroup::load(provider.storage(), self.public_group.group_id())
+                .await
+                .map_err(WelcomeError::StorageError)?
+                .is_some()
+        {
+            return Err(WelcomeError::GroupAlreadyExists);
+        }
+
         // If we got a path secret, derive the path (which also checks if the
         // public keys match) and store the derived keys in the key store.
         let group_keypairs = if let Some(path_keypairs) = self.path_keypairs {
