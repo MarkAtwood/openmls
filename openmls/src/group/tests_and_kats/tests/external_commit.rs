@@ -218,6 +218,7 @@ fn test_external_commit() {
     let tree_option = bob_group.export_ratchet_tree();
 
     let (alice_group, public_message_commit) = MlsGroup::external_commit_builder()
+        .replace_old_group()
         .with_config(bob_group.configuration().clone())
         .with_ratchet_tree(tree_option.into())
         .build_group(

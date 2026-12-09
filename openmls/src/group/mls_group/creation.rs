@@ -149,9 +149,11 @@ impl MlsGroup {
         }
         let leaf_node_parameters = leaf_node_parameters.build();
 
+        // This function has always replaced a stored group with the same ID.
         let mut external_commit_builder = ExternalCommitBuilder::new()
             .with_aad(aad.to_vec())
-            .with_config(mls_group_config.clone());
+            .with_config(mls_group_config.clone())
+            .replace_old_group();
 
         if let Some(ratchet_tree) = ratchet_tree {
             external_commit_builder = external_commit_builder.with_ratchet_tree(ratchet_tree)

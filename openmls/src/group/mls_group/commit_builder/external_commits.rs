@@ -81,6 +81,9 @@ pub struct ExternalCommitBuilder {
     config: MlsGroupJoinConfig,
     validate_lifetimes: LeafNodeLifetimePolicy,
     aad: Vec<u8>,
+    /// Whether to replace a stored group with the same ID. Set by
+    /// [`Self::replace_old_group`].
+    replace_old_group: bool,
     /// Whether to join the group as an emulation group of a virtual client. Set
     /// by [`Self::emulation_group`].
     #[cfg(feature = "virtual-clients-draft")]
@@ -130,6 +133,19 @@ impl ExternalCommitBuilder {
     /// retained as the AAD of the group that is being joined.
     pub fn with_aad(mut self, aad: Vec<u8>) -> Self {
         self.aad = aad;
+        self
+    }
+
+    /// Instruct the builder to replace any existing group with the same ID
+    /// when the external commit is finalized.
+    ///
+    /// Without this, [`CommitBuilder::finalize`] fails with
+    /// [`ExternalCommitBuilderFinalizeError::GroupAlreadyExists`] if a group
+    /// with the same ID is already in storage. Set it to rejoin a group this
+    /// client still holds state for, for example to resync, or to retry an
+    /// external commit that the delivery service rejected.
+    pub fn replace_old_group(mut self) -> Self {
+        self.replace_old_group = true;
         self
     }
 
@@ -206,6 +222,7 @@ impl ExternalCommitBuilder {
             config,
             aad,
             validate_lifetimes,
+            replace_old_group,
             #[cfg(feature = "virtual-clients-draft")]
             emulation_group,
         } = self;
@@ -239,6 +256,7 @@ impl ExternalCommitBuilder {
             proposals,
             config,
             aad,
+            replace_old_group,
             #[cfg(feature = "virtual-clients-draft")]
             emulation_group,
         })
@@ -255,6 +273,7 @@ pub struct VerifiedExternalCommitBuilder {
     proposals: Vec<PublicMessageIn>,
     config: MlsGroupJoinConfig,
     aad: Vec<u8>,
+    replace_old_group: bool,
     #[cfg(feature = "virtual-clients-draft")]
     emulation_group: bool,
 }
@@ -289,6 +308,7 @@ impl VerifiedExternalCommitBuilder {
             proposals,
             mut config,
             aad,
+            replace_old_group,
             #[cfg(feature = "virtual-clients-draft")]
             emulation_group,
         } = self;
@@ -442,6 +462,7 @@ impl VerifiedExternalCommitBuilder {
         commit_builder.stage.external_commit_info = Some(ExternalCommitInfo {
             wire_format_policy: original_wire_format_policy,
             credential: credential_with_key,
+            replace_old_group,
         });
 
         Ok(commit_builder)
@@ -511,6 +532,10 @@ impl CommitBuilder<'_, super::Complete, MlsGroup> {
     ///
     /// In contrast to the deprecated [`MlsGroup::join_by_external_commit`]
     /// there is no need to merge the pending commit.
+    ///
+    /// Fails with [`ExternalCommitBuilderFinalizeError::GroupAlreadyExists`]
+    /// if a group with the same ID is already in storage, unless
+    /// [`ExternalCommitBuilder::replace_old_group`] was set.
     #[openmls_traits::maybe_async]
     pub async fn finalize<Provider: OpenMlsProvider>(
         self,
@@ -525,9 +550,20 @@ impl CommitBuilder<'_, super::Complete, MlsGroup> {
                 super::Complete {
                     result: create_commit_result,
                     original_wire_format_policy,
+                    replace_old_group,
                 },
             ..
         } = self;
+
+        // Check if we need to replace an old group
+        if !replace_old_group
+            && MlsGroup::load(provider.storage(), group.group_id())
+                .await
+                .map_err(ExternalCommitBuilderFinalizeError::StorageError)?
+                .is_some()
+        {
+            return Err(ExternalCommitBuilderFinalizeError::GroupAlreadyExists);
+        }
 
         // Convert AuthenticatedContent messages to MLSMessage. An external
         // commit is always framed as a PublicMessage, so it carries no

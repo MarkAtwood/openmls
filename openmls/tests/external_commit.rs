@@ -190,6 +190,7 @@ fn test_group_info() {
         VerifiableGroupInfo::tls_deserialize(&mut serialized_group_info.as_slice()).unwrap()
     };
     let _ = MlsGroup::external_commit_builder()
+        .replace_old_group()
         .build_group(bob_provider, verifiable_group_info, bob_credential)
         .unwrap()
         .leaf_node_parameters(LeafNodeParameters::builder().build())
@@ -215,4 +216,68 @@ fn test_not_present_group_info() {
     alice_group.merge_pending_commit(provider).unwrap();
 
     assert!(group_info.is_none());
+}
+
+/// An external commit must not replace a group that is already in storage,
+/// unless the caller asks for it.
+#[openmls_test]
+fn external_commit_does_not_replace_stored_group() {
+    let alice_provider = &Provider::default();
+    let (alice_group, alice_credential, alice_signer) =
+        create_alice_group(ciphersuite, alice_provider, true);
+
+    let verifiable_group_info = || {
+        let group_info = alice_group
+            .export_group_info(alice_provider.crypto(), &alice_signer, true)
+            .unwrap();
+        let serialized_group_info = group_info.tls_serialize_detached().unwrap();
+        MlsMessageIn::tls_deserialize(&mut serialized_group_info.as_slice())
+            .unwrap()
+            .into_verifiable_group_info()
+            .unwrap()
+    };
+
+    // Alice rejoins her own group with the provider that already stores it.
+    let err = MlsGroup::external_commit_builder()
+        .build_group(
+            alice_provider,
+            verifiable_group_info(),
+            alice_credential.clone(),
+        )
+        .unwrap()
+        .load_psks(alice_provider.storage())
+        .unwrap()
+        .build(alice_provider.crypto(), &alice_signer, |_| true)
+        .unwrap()
+        .finalize(alice_provider)
+        .unwrap_err();
+    assert!(matches!(
+        err,
+        ExternalCommitBuilderFinalizeError::GroupAlreadyExists
+    ));
+    let stored_group = MlsGroup::load(alice_provider.storage(), alice_group.group_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_group.epoch(), alice_group.epoch());
+    assert_eq!(
+        stored_group.epoch_authenticator(),
+        alice_group.epoch_authenticator()
+    );
+
+    // With `replace_old_group`, the external commit replaces the stored group.
+    let (new_group, _) = MlsGroup::external_commit_builder()
+        .replace_old_group()
+        .build_group(alice_provider, verifiable_group_info(), alice_credential)
+        .unwrap()
+        .load_psks(alice_provider.storage())
+        .unwrap()
+        .build(alice_provider.crypto(), &alice_signer, |_| true)
+        .unwrap()
+        .finalize(alice_provider)
+        .unwrap();
+    let stored_group = MlsGroup::load(alice_provider.storage(), alice_group.group_id())
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored_group.epoch(), new_group.epoch());
+    assert_eq!(new_group.epoch().as_u64(), alice_group.epoch().as_u64() + 1);
 }
