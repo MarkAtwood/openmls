@@ -31,6 +31,17 @@ pub use crate::schedule::application_export_tree::ApplicationExportTreeError;
 #[cfg(doc)]
 use crate::group::GroupId;
 
+/// Error storing a pending proposal.
+#[derive(Error, Debug, PartialEq, Clone)]
+pub enum StorePendingProposalError<StorageError> {
+    /// The proposal was not sent in the group's current epoch.
+    #[error("The proposal was not sent in the group's current epoch.")]
+    WrongEpoch,
+    /// Error writing the proposal to storage.
+    #[error("Error writing the proposal to storage.")]
+    StorageError(StorageError),
+}
+
 /// New group error
 #[derive(Error, Debug, PartialEq, Clone)]
 pub enum NewGroupError<StorageError> {

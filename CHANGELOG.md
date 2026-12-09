@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): **Breaking:** `MlsGroup::store_pending_proposal` now returns `StorePendingProposalError` instead of the storage provider's error, and refuses a proposal that was not sent in the group's current epoch with `StorePendingProposalError::WrongEpoch`. Previously a proposal processed before a commit was merged, and stored after, was accepted. The next commit then referenced it, and the other members rejected that commit. `QueuedProposal` records the epoch in a new serialized field, which defaults to unknown for proposals stored by earlier versions; such proposals are not checked.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added

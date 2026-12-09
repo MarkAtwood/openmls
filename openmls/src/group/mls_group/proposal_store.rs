@@ -9,7 +9,7 @@ use crate::{
     ciphersuite::hash_ref::ProposalRef,
     error::LibraryError,
     framing::{mls_auth_content::AuthenticatedContent, mls_content::FramedContentBody, Sender},
-    group::errors::*,
+    group::{errors::*, GroupEpoch},
     messages::proposals::{
         AddProposal, PreSharedKeyProposal, Proposal, ProposalOrRef, ProposalOrRefType,
         ProposalType, ReInitProposal, RemoveProposal, UpdateProposal,
@@ -102,6 +102,11 @@ pub struct QueuedProposal {
     proposal_reference: ProposalRef,
     sender: Sender,
     proposal_or_ref_type: ProposalOrRefType,
+    /// The epoch the proposal was sent in. `None` for a proposal committed by
+    /// value, and for one stored by a version of OpenMLS that did not record
+    /// the epoch.
+    #[serde(default)]
+    epoch: Option<GroupEpoch>,
 }
 
 impl QueuedProposal {
@@ -130,6 +135,7 @@ impl QueuedProposal {
             ProposalRef::from_authenticated_content_by_ref(crypto, ciphersuite, &public_message)
                 .map_err(|_| LibraryError::custom("Could not calculate `ProposalRef`."))?;
 
+        let epoch = public_message.epoch();
         let (body, sender) = public_message.into_body_and_sender();
 
         let proposal = match body {
@@ -142,6 +148,7 @@ impl QueuedProposal {
             proposal_reference,
             sender,
             proposal_or_ref_type,
+            epoch: Some(epoch),
         })
     }
 
@@ -162,6 +169,7 @@ impl QueuedProposal {
             proposal_reference,
             sender: sender.clone(),
             proposal_or_ref_type: ProposalOrRefType::Proposal,
+            epoch: None,
         })
     }
 
@@ -186,6 +194,11 @@ impl QueuedProposal {
     /// Returns the `Sender` as a reference
     pub fn sender(&self) -> &Sender {
         &self.sender
+    }
+
+    /// Returns the epoch the proposal was sent in, if it is known.
+    pub(crate) fn epoch(&self) -> Option<GroupEpoch> {
+        self.epoch
     }
 }
 
