@@ -51,6 +51,7 @@ pub enum SecretTreeError {
 }
 
 #[derive(Debug, Copy, Clone)]
+#[cfg_attr(any(feature = "test-utils", test), derive(PartialEq))]
 pub(crate) enum SecretType {
     HandshakeSecret,
     ApplicationSecret,
@@ -95,12 +96,14 @@ impl DecryptionSecret {
 
 /// A sender ratchet change computed by [`SecretTree::prepare_decryption`],
 /// not yet applied to the tree.
+#[cfg_attr(any(feature = "test-utils", test), derive(Clone, PartialEq))]
 pub(crate) struct PendingRatchetUpdate {
     index: LeafNodeIndex,
     secret_type: SecretType,
     peeked: Box<PeekedRatchetGeneration>,
 }
 
+#[cfg_attr(any(feature = "test-utils", test), derive(Clone, PartialEq))]
 enum PeekedRatchetGeneration {
     Decryption(PeekedGeneration),
     #[cfg(feature = "virtual-clients-draft")]
