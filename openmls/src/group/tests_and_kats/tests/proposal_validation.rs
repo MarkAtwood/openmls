@@ -1610,12 +1610,8 @@ fn test_valsem107() {
         assert_eq!(expected, *got);
     }
 
-    // TODO(#1335)
-    // It remains to verify this behaviour on the receiver side. However, this
-    // is not really possible, since the `ProposalQueue` logic on the receiver
-    // side automatically de-duplicates proposals with the same Proposal
-    // reference. This is the case for Bob's proposal, both in the case of
-    // inline and reference proposal.
+    // The receiver rejects a Commit that lists the same proposal twice, see
+    // `proposal_queue_rejects_duplicate_proposals`.
 }
 
 /// ValSem108

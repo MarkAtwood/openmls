@@ -670,6 +670,9 @@ pub enum ProposalValidationError {
     /// Duplicate remove proposals for the same member.
     #[error("Duplicate remove proposals for the same member.")]
     DuplicateMemberRemoval,
+    /// The Commit lists the same proposal more than once.
+    #[error("The Commit lists the same proposal more than once.")]
+    DuplicateProposal,
     /// The remove proposal referenced a non-existing member.
     #[error("The remove proposal referenced a non-existing member.")]
     UnknownMemberRemoval,
@@ -790,6 +793,9 @@ pub(crate) enum FromCommittedProposalsError {
     /// Commit contains two PSK proposals with the same PSK ID.
     #[error("Commit contains two PSK proposals the PSK ID {0:?}.")]
     DuplicatePskId(PreSharedKeyId),
+    /// The Commit lists the same proposal more than once.
+    #[error("The Commit lists the same proposal more than once.")]
+    DuplicateProposal,
 }
 
 /// Create group context ext proposal error

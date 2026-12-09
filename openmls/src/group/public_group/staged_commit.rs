@@ -142,6 +142,9 @@ impl PublicGroup {
                 FromCommittedProposalsError::DuplicatePskId(psk_id) => {
                     StageCommitError::DuplicatePskId(psk_id)
                 }
+                FromCommittedProposalsError::DuplicateProposal => {
+                    ProposalValidationError::DuplicateProposal.into()
+                }
             }
         })?;
 

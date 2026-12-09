@@ -273,6 +273,7 @@ impl ProposalQueue {
     /// and don't need filtering.
     /// This functions does the following checks:
     ///  - ValSem200
+    ///  - The Commit must not list the same proposal more than once
     pub(crate) fn from_committed_proposals(
         ciphersuite: Ciphersuite,
         crypto: &impl OpenMlsCrypto,
@@ -349,6 +350,17 @@ impl ProposalQueue {
                     }
                 }
             };
+            // A proposal listed twice would otherwise be deduplicated by
+            // `add`, so the receiver would apply a different proposal list
+            // than the one the committer signed. For every proposal type in
+            // RFC 9420, a duplicate also violates a rule of Section 12.2, e.g.
+            // two Removes for the same leaf.
+            if proposal_queue
+                .get(queued_proposal.proposal_reference_ref())
+                .is_some()
+            {
+                return Err(FromCommittedProposalsError::DuplicateProposal);
+            }
             proposal_queue.add(queued_proposal);
         }
 
