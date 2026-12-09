@@ -513,12 +513,27 @@ impl MlsGroup {
 
     /// Merge a [StagedCommit] into the group after inspection. As this advances
     /// the epoch of the group, it also clears any pending commits.
+    ///
+    /// Returns [`MergeCommitError::WrongEpoch`], and changes nothing, if the
+    /// staged commit was not staged in the group's current epoch. This is the
+    /// case when another commit was merged after it was staged, including the
+    /// same commit staged twice.
     #[openmls_traits::maybe_async]
     pub async fn merge_staged_commit<Provider: OpenMlsProvider>(
         &mut self,
         provider: &Provider,
         staged_commit: StagedCommit,
     ) -> Result<(), MergeCommitError<Provider::StorageError>> {
+        // A staged commit moves the group from the epoch it was staged in to
+        // the next one. Every merge advances the epoch, so a staged commit
+        // whose epoch is not the next one was staged against an earlier
+        // state. Merging it would mix that state into the current one.
+        let mut next_epoch = self.epoch();
+        next_epoch.increment();
+        if staged_commit.epoch() != next_epoch {
+            return Err(MergeCommitError::WrongEpoch);
+        }
+
         // A commit containing a ReInit proposal reinitializes the group: once
         // merged, the group is suspended (RFC 9420 §11.2). Detect it before
         // `staged_commit` is consumed by `merge_commit` below. A validated
