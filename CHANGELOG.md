@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): Staging a commit now fails with `ProposalValidationError::DuplicateMemberRemoval` when the commit contains a SelfRemove proposal together with a Remove or Update proposal for the same member, or two SelfRemove proposals from one member. A SelfRemove is treated like a Remove of its sender (draft-ietf-mls-extensions §6.3.1, RFC 9420 §12.2). Previously such a commit was accepted.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added

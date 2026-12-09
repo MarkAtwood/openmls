@@ -1618,6 +1618,133 @@ fn test_valsem107() {
     // inline and reference proposal.
 }
 
+/// Remove Proposal:
+/// A Commit must not contain both a Remove and a SelfRemove proposal for the
+/// same member (draft-ietf-mls-extensions, Section 6.3.1, and RFC 9420,
+/// Section 12.2).
+#[openmls_test::openmls_test]
+fn test_remove_and_self_remove_for_one_member() {
+    let alice_provider = &Provider::default();
+    let bob_provider = &Provider::default();
+
+    let alice_credential_with_key_and_signer = generate_credential_with_key(
+        "Alice".into(),
+        ciphersuite.signature_algorithm(),
+        alice_provider,
+    );
+    let bob_credential_with_key_and_signer = generate_credential_with_key(
+        "Bob".into(),
+        ciphersuite.signature_algorithm(),
+        bob_provider,
+    );
+
+    // SelfRemove is not a default proposal type, so all members must support it.
+    let capabilities = Capabilities::new(
+        None,
+        Some(&[ciphersuite]),
+        None,
+        Some(&[ProposalType::SelfRemove]),
+        Some(&[CredentialType::Basic]),
+    );
+    let bob_key_package = KeyPackage::builder()
+        .leaf_node_capabilities(capabilities.clone())
+        .build(
+            ciphersuite,
+            bob_provider,
+            &bob_credential_with_key_and_signer.signer,
+            bob_credential_with_key_and_signer
+                .credential_with_key
+                .clone(),
+        )
+        .unwrap();
+
+    let mut alice_group = MlsGroup::builder()
+        .ciphersuite(ciphersuite)
+        .with_capabilities(capabilities)
+        .with_wire_format_policy(PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
+        .build(
+            alice_provider,
+            &alice_credential_with_key_and_signer.signer,
+            alice_credential_with_key_and_signer
+                .credential_with_key
+                .clone(),
+        )
+        .unwrap();
+    let (_commit, welcome, _group_info) = alice_group
+        .add_members(
+            alice_provider,
+            &alice_credential_with_key_and_signer.signer,
+            from_ref(bob_key_package.key_package()),
+        )
+        .unwrap();
+    alice_group.merge_pending_commit(alice_provider).unwrap();
+
+    let mut bob_group = StagedWelcome::new_from_welcome(
+        bob_provider,
+        &MlsGroupJoinConfig::builder()
+            .wire_format_policy(PURE_PLAINTEXT_WIRE_FORMAT_POLICY)
+            .build(),
+        welcome.into_welcome().unwrap(),
+        Some(alice_group.export_ratchet_tree().into()),
+    )
+    .unwrap()
+    .into_group(bob_provider)
+    .unwrap();
+
+    // Bob leaves with a SelfRemove proposal, which Alice stores.
+    let self_remove = bob_group
+        .leave_group_via_self_remove(bob_provider, &bob_credential_with_key_and_signer.signer)
+        .unwrap();
+    let processed = alice_group
+        .process_message(alice_provider, self_remove.into_protocol_message().unwrap())
+        .unwrap();
+    let ProcessedMessageContent::ProposalMessage(queued_proposal) = processed.into_content() else {
+        panic!("Expected a proposal.");
+    };
+    alice_group
+        .store_pending_proposal(alice_provider.storage(), *queued_proposal)
+        .unwrap();
+
+    // Alice commits the SelfRemove proposal by reference.
+    let (commit, _welcome, _group_info) = alice_group
+        .commit_to_pending_proposals(alice_provider, &alice_credential_with_key_and_signer.signer)
+        .unwrap();
+    let plaintext = MlsMessageIn::tls_deserialize_exact(commit.tls_serialize_detached().unwrap())
+        .expect("Could not deserialize message.")
+        .into_plaintext()
+        .expect("Message was not a plaintext.");
+
+    // Add an inline Remove proposal for Bob as well.
+    let original_plaintext = plaintext.clone();
+    let verifiable_plaintext = insert_proposal_and_resign(
+        alice_provider,
+        ciphersuite,
+        vec![ProposalOrRef::proposal(Proposal::remove(RemoveProposal {
+            removed: bob_group.own_leaf_index(),
+        }))],
+        plaintext,
+        &original_plaintext,
+        &alice_group,
+        &alice_credential_with_key_and_signer.signer,
+    );
+
+    let err = bob_group
+        .process_message(bob_provider, ProtocolMessage::from(verifiable_plaintext))
+        .expect_err("Could process a commit with a Remove and a SelfRemove for one member.");
+
+    assert_eq!(
+        err,
+        ProcessMessageError::InvalidCommit(StageCommitError::ProposalValidationError(
+            ProposalValidationError::DuplicateMemberRemoval
+        ))
+    );
+
+    // Positive case
+    bob_group
+        .process_message(bob_provider, ProtocolMessage::from(original_plaintext))
+        .expect("Unexpected error.");
+}
+
 /// ValSem108
 /// Remove Proposal:
 /// Removed member must be an existing group member
