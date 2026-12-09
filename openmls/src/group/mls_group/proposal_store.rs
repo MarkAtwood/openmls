@@ -317,6 +317,14 @@ impl ProposalQueue {
                         return Err(FromCommittedProposalsError::SelfRemoval);
                     };
 
+                    // SelfRemove proposals are only allowed by reference
+                    // (draft-ietf-mls-extensions, Section 6.3.1). Inline, the
+                    // proposal is attributed to the committer, so it would
+                    // remove the committer.
+                    if proposal.is_type(ProposalType::SelfRemove) && sender.is_member() {
+                        return Err(FromCommittedProposalsError::SelfRemoval);
+                    }
+
                     // https://validation.openmls.tech/#valn0307
                     psk_proposal_duplicate_checker.check(&proposal)?;
 
