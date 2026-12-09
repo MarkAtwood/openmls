@@ -21,8 +21,8 @@ pub enum PskError {
     /// The PSK could not be found in the store.
     #[error("The PSK could not be found in the store.")]
     KeyNotFound,
-    /// Failed to write PSK into storage.
-    #[error("Failed to write PSK storage.")]
+    /// Failed to read the PSK from or write it to storage.
+    #[error("Failed to access the PSK storage.")]
     Storage,
     /// Type mismatch.
     #[error("Type mismatch. Expected {allowed:?}, got {got:?}.")]

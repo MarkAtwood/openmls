@@ -623,7 +623,7 @@ pub(crate) async fn load_psks<'p, Storage: StorageProvider>(
                 let psk_bundle: Option<PskBundle> = storage
                     .psk(psk_id.psk())
                     .await
-                    .map_err(|_| PskError::KeyNotFound)?;
+                    .map_err(|_| PskError::Storage)?;
                 if let Some(psk_bundle) = psk_bundle {
                     psk_bundles.push((psk_id, psk_bundle.secret));
                 } else {
@@ -635,7 +635,7 @@ pub(crate) async fn load_psks<'p, Storage: StorageProvider>(
                 let psk_bundle: Option<PskBundle> = storage
                     .psk(psk_id.psk())
                     .await
-                    .map_err(|_| PskError::KeyNotFound)?;
+                    .map_err(|_| PskError::Storage)?;
                 if let Some(psk_bundle) = psk_bundle {
                     psk_bundles.push((psk_id, psk_bundle.secret));
                 } else {

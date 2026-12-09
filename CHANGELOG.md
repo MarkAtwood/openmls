@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): Loading an external or application PSK now fails with `PskError::Storage` when the storage provider returns an error. Previously the error was reported as `PskError::KeyNotFound`, as if the PSK were missing.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added
