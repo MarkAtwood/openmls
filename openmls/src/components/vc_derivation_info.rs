@@ -1763,7 +1763,7 @@ impl TargetOperationSecret {
 /// the carried `external_init_secret` (`None` for a regular commit).
 ///
 /// Produced by `MlsGroup::load_vc_commit_material` and threaded into commit
-/// staging as a single `Option`: either all three are present (a sibling VC
+/// staging as a single `Option`: either all of them are present (a sibling VC
 /// commit) or none are.
 #[derive(Debug)]
 pub(crate) struct VcCommitMaterial {
@@ -1773,6 +1773,21 @@ pub(crate) struct VcCommitMaterial {
     pub(crate) operation_secret: OperationSecret,
     /// External init secret carried by an external commit, `None` otherwise.
     pub(crate) external_init_secret: Option<ExternalInitSecret>,
+    /// The operation secret generation, which is only consumed in storage
+    /// when the staged commit is merged.
+    pub(crate) generation: VcOperationGeneration,
+}
+
+/// The coordinates of the operation secret a sibling's commit was recreated
+/// from. The staged commit carries them so that merging it consumes the
+/// generation in the stored operation secret tree.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct VcOperationGeneration {
+    pub(crate) epoch_id: EpochId,
+    pub(crate) ciphersuite: Ciphersuite,
+    pub(crate) leaf_index: LeafNodeIndex,
+    pub(crate) operation_type: VirtualClientOperationType,
+    pub(crate) generation: u32,
 }
 
 /// AEAD plaintext attached to the leaf via the VC component

@@ -371,14 +371,15 @@ impl MlsGroup {
         // the staged commit, and the external init secret (external commits
         // only) feeds the key schedule.
         #[cfg(feature = "virtual-clients-draft")]
-        let (vc_material, vc_derivation_epoch_id, vc_external_init_secret) =
+        let (vc_material, vc_derivation_epoch_id, vc_external_init_secret, vc_operation_generation) =
             match vc_commit_material {
                 Some(material) => (
                     Some(material.operation_secret),
                     Some(material.epoch_id),
                     material.external_init_secret,
+                    Some(material.generation),
                 ),
-                None => (None, None, None),
+                None => (None, None, None, None),
             };
 
         // A sibling-resync external commit is a VC external commit sent by a
@@ -654,6 +655,7 @@ impl MlsGroup {
         #[cfg(feature = "virtual-clients-draft")]
         {
             staged_commit.marks_new_vc_derivation_epoch = marks_new_vc_derivation_epoch;
+            staged_commit.vc_operation_generation = vc_operation_generation;
         }
 
         Ok(staged_commit)
@@ -966,6 +968,14 @@ pub struct StagedCommit {
     #[cfg(feature = "virtual-clients-draft")]
     #[serde(default)]
     pub(super) marks_new_vc_derivation_epoch: bool,
+    /// The operation secret generation a commit sent by a sibling virtual
+    /// client was recreated from, consumed when the commit is merged. Only
+    /// received commits carry it, and those are not persisted by OpenMLS, so
+    /// it is not serialized.
+    #[cfg(feature = "virtual-clients-draft")]
+    #[serde(skip)]
+    pub(super) vc_operation_generation:
+        Option<crate::components::vc_derivation_info::VcOperationGeneration>,
 }
 
 impl StagedCommit {
@@ -985,6 +995,8 @@ impl StagedCommit {
             vc_derivation_epoch_id,
             #[cfg(feature = "virtual-clients-draft")]
             marks_new_vc_derivation_epoch: false,
+            #[cfg(feature = "virtual-clients-draft")]
+            vc_operation_generation: None,
         }
     }
 
