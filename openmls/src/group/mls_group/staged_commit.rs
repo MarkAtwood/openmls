@@ -444,6 +444,18 @@ impl MlsGroup {
                 // external commit. In that case our state survives on the
                 // joiner's new leaf, so we must continue processing.
                 if apply_proposals_values.self_removed && !is_sibling_resync {
+                    // We can't derive the new epoch's secrets, but like every
+                    // other member we must check that the PSKs are available.
+                    // https://validation.openmls.tech/#valn1205
+                    load_psks(
+                        provider.storage(),
+                        &self.resumption_psk_store,
+                        Some(self.group_id()),
+                        None,
+                        &apply_proposals_values.presharedkeys,
+                    )
+                    .await?;
+
                     // If so, we return here, because we can't decrypt the path
                     let staged_diff = diff.into_staged_diff(provider.crypto(), ciphersuite)?;
                     let staged_state = PublicStagedCommitState::new(

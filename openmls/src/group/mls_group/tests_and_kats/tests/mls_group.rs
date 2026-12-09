@@ -22,7 +22,7 @@ use crate::{
     prelude::{
         ConfirmationTag, ExtensionTypeNotValidInLeafNodeError, InvalidExtensionError, LeafNode,
     },
-    schedule::{ExternalPsk, PreSharedKeyId, Psk},
+    schedule::{errors::PskError, ExternalPsk, PreSharedKeyId, Psk},
     test_utils::{
         frankenstein::{FrankenFramedContentBody, FrankenPublicMessage},
         single_group_test_framework::{AddMemberConfig, CorePartyState, GroupState},
@@ -2792,6 +2792,70 @@ fn psks() {
         )
         .expect("An unexpected error occurred.")
         .into_contents();
+}
+
+// A member that a commit removes must still check that the commit's PSKs are
+// available (RFC 9420, Section 12.4.2), like every other member.
+// https://validation.openmls.tech/#valn1205
+#[openmls_test::openmls_test]
+fn removed_member_checks_psks() {
+    let alice_provider = &Provider::default();
+    let bob_provider = &Provider::default();
+
+    let (mut alice_group, alice_signer, mut bob_group, _bob_signer, _, _) =
+        setup_alice_bob_group(ciphersuite, alice_provider, bob_provider);
+
+    // Only Alice has the PSK.
+    let secret =
+        Secret::random(ciphersuite, alice_provider.crypto()).expect("Not enough randomness.");
+    let preshared_key_id = PreSharedKeyId::new(
+        ciphersuite,
+        alice_provider.crypto(),
+        Psk::External(ExternalPsk::new(vec![1u8, 2, 3])),
+    )
+    .expect("An unexpected error occured.");
+    preshared_key_id
+        .store(alice_provider, secret.as_slice())
+        .unwrap();
+
+    // Alice removes Bob and injects the PSK in the same commit.
+    let commit = alice_group
+        .commit_builder()
+        .propose_removals([bob_group.own_leaf_index()])
+        .add_proposal(Proposal::PreSharedKey(Box::new(PreSharedKeyProposal::new(
+            preshared_key_id.clone(),
+        ))))
+        .load_psks(alice_provider.storage())
+        .unwrap()
+        .build(alice_provider.crypto(), &alice_signer, |_| true)
+        .unwrap()
+        .stage_commit(alice_provider)
+        .unwrap()
+        .into_commit();
+
+    let err = bob_group
+        .process_message(
+            bob_provider,
+            commit.clone().into_protocol_message().unwrap(),
+        )
+        .expect_err("Bob processed a commit with a PSK he does not have.");
+    assert_eq!(
+        err,
+        ProcessMessageError::InvalidCommit(StageCommitError::PskError(PskError::KeyNotFound))
+    );
+
+    // With the PSK, Bob accepts his removal.
+    preshared_key_id
+        .store(bob_provider, secret.as_slice())
+        .unwrap();
+    let processed = bob_group
+        .process_message(bob_provider, commit.into_protocol_message().unwrap())
+        .expect("Bob could not process the commit.");
+    let ProcessedMessageContent::StagedCommitMessage(staged_commit) = processed.into_content()
+    else {
+        panic!("Expected a StagedCommitMessage.");
+    };
+    assert!(staged_commit.self_removed());
 }
 
 // Test that application PSKs can be proposed (by reference and by value) and committed in a group

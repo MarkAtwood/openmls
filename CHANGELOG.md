@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): A member that a commit removes now checks that the PSKs of the commit are available, as every other member does (RFC 9420 §12.4.2). Staging such a commit without one of its PSKs now fails with `StageCommitError::PskError(PskError::KeyNotFound)`. Previously the removed member accepted the commit.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added
