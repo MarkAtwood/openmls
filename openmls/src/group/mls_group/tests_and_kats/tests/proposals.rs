@@ -275,6 +275,24 @@ fn proposal_queue_order() {
     assert_eq!(proposal_collection[1].proposal(), &proposal_add_alice1);
 }
 
+/// Test that a Commit with an inline SelfRemove proposal is rejected. SelfRemove
+/// proposals are only allowed by reference (draft-ietf-mls-extensions, Section
+/// 6.3.1).
+#[openmls_test::openmls_test]
+fn proposal_queue_rejects_inline_self_remove() {
+    let provider = &Provider::default();
+    let committer = Sender::build_member(LeafNodeIndex::new(0));
+
+    let result = ProposalQueue::from_committed_proposals(
+        ciphersuite,
+        provider.crypto(),
+        vec![ProposalOrRef::proposal(Proposal::SelfRemove)],
+        &ProposalStore::new(),
+        &committer,
+    );
+    assert_eq!(result.err(), Some(FromCommittedProposalsError::SelfRemoval));
+}
+
 /// Test that member-specific proposals are returned in ascending leaf order.
 #[openmls_test::openmls_test]
 fn proposal_queue_member_specific_order() {
