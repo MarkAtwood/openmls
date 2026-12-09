@@ -527,6 +527,7 @@ impl PublicGroup {
     /// Validate Update proposals. This function implements the following checks:
     ///  - ValSem111: Update Proposal: The sender of a full Commit must not include own update proposals
     ///  - ValSem112: Update Proposal: The sender of a standalone update proposal must be of type member
+    ///  - Update Proposal: There must be at most one update proposal per member (RFC 9420, Section 12.2)
     ///
     /// TODO: #133 This validation must be updated according to Sec. 13.2
     pub(crate) fn validate_update_proposals(
@@ -537,6 +538,8 @@ impl PublicGroup {
         // Check the update proposals from the proposal queue first
         let update_proposals = proposal_queue.update_proposals();
 
+        let mut updated_members = HashSet::new();
+
         for update_proposal in update_proposals {
             // ValSem112
             // The sender of a standalone update proposal must be of type member
@@ -546,6 +549,13 @@ impl PublicGroup {
                 // The sender of a full Commit must not include own update proposals
                 if committer == *sender_index {
                     return Err(ProposalValidationError::CommitterIncludedOwnUpdate);
+                }
+
+                // https://validation.openmls.tech/#valn0304
+                // A Commit must not contain multiple Update proposals for the
+                // same leaf.
+                if !updated_members.insert(*sender_index) {
+                    return Err(ProposalValidationError::DuplicateMemberUpdate);
                 }
             } else {
                 return Err(ProposalValidationError::UpdateFromNonMember);

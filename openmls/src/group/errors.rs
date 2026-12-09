@@ -670,6 +670,9 @@ pub enum ProposalValidationError {
     /// Duplicate remove proposals for the same member.
     #[error("Duplicate remove proposals for the same member.")]
     DuplicateMemberRemoval,
+    /// Duplicate update proposals for the same member.
+    #[error("Duplicate update proposals for the same member.")]
+    DuplicateMemberUpdate,
     /// The remove proposal referenced a non-existing member.
     #[error("The remove proposal referenced a non-existing member.")]
     UnknownMemberRemoval,
