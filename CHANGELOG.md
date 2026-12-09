@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - [#2328](https://github.com/openmls/openmls/pull/2328): Removed the `OpenMlsRand` trait. Its methods move to `OpenMlsCrypto`. This also removes the associated type `OpenMlsProvider::RandProvider` and method `OpenMlsProvider::rand()`.
 
+### Fixed
+
+- [#XXXX](https://github.com/openmls/openmls/pull/XXXX): `StagedWelcome::into_group` now returns `WelcomeError::GroupAlreadyExists` if a group with the same ID was stored after the Welcome was staged, unless the Welcome was staged with `JoinBuilder::replace_old_group`. Previously the check was made only at staging, so a second staged Welcome for the same group silently overwrote the stored group, or rewound it to the epoch of the Welcome.
+
 ## 0.10.0 (2026-11-23)
 
 ### Added
