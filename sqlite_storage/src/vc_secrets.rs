@@ -41,18 +41,20 @@ impl<'a, VcEmulationEpochState: VcEmulationEpochStateTrait<STORAGE_PROVIDER_VERS
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         epoch_id: &EpochId,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT INTO vc_emulation_group_secrets (provider_version, epoch_id, secret_type, vc_secret)
-            VALUES (?1, ?2, ?3, ?4)
-            ON CONFLICT(epoch_id, secret_type) DO UPDATE SET
+            "INSERT INTO vc_emulation_group_secrets (provider_version, epoch_id, secret_type, vc_secret, owner)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(owner, epoch_id, secret_type) DO UPDATE SET
                 vc_secret = excluded.vc_secret",
             params![
                 STORAGE_PROVIDER_VERSION,
                 KeyRefWrapper::<C, _>(epoch_id, PhantomData),
                 SecretType::EmulationEpochState,
-                EntityRefWrapper::<C, _>(self.0, PhantomData)
+                EntityRefWrapper::<C, _>(self.0, PhantomData),
+                owner
             ],
         )?;
         Ok(())
@@ -66,6 +68,7 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<Option<VcEmulationEpochState>, rusqlite::Error> {
         let Self(epoch_id) = self;
         let mut stmt = connection.prepare(
@@ -73,13 +76,15 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
             FROM vc_emulation_group_secrets
             WHERE epoch_id = ?1
                 AND provider_version = ?2
-                AND secret_type = ?3",
+                AND secret_type = ?3
+                AND owner = ?4",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, VcEpochId>(epoch_id, PhantomData),
                 STORAGE_PROVIDER_VERSION,
-                SecretType::EmulationEpochState
+                SecretType::EmulationEpochState,
+                owner
             ],
             |row| {
                 let EntityWrapper::<C, VcEmulationEpochState>(state, ..) = row.get(0)?;
@@ -92,17 +97,20 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
     pub(super) fn delete_vc_emulation_epoch_state<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         let Self(epoch_id) = self;
         connection.execute(
             "DELETE FROM vc_emulation_group_secrets
             WHERE epoch_id = ?1
                 AND provider_version = ?2
-                AND secret_type = ?3",
+                AND secret_type = ?3
+                AND owner = ?4",
             params![
                 KeyRefWrapper::<C, VcEpochId>(epoch_id, PhantomData),
                 STORAGE_PROVIDER_VERSION,
-                SecretType::EmulationEpochState
+                SecretType::EmulationEpochState,
+                owner
             ],
         )?;
         Ok(())
@@ -114,18 +122,21 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<Option<VcOperationTree>, rusqlite::Error> {
         let Self(epoch_id) = self;
         let mut stmt = connection.prepare(
             "SELECT operation_tree
             FROM vc_operation_trees
             WHERE epoch_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, VcEpochId>(epoch_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             |row| {
                 let EntityWrapper::<C, VcOperationTree>(tree, ..) = row.get(0)?;
@@ -138,15 +149,18 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
     pub(super) fn delete_vc_operation_tree<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         let Self(epoch_id) = self;
         connection.execute(
             "DELETE FROM vc_operation_trees
             WHERE epoch_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, VcEpochId>(epoch_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -155,6 +169,7 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
     pub(super) fn has_retained_key_package_material_for_epoch<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<bool, rusqlite::Error> {
         let Self(epoch_id) = self;
         let mut stmt = connection.prepare(
@@ -162,12 +177,14 @@ impl<VcEpochId: VcEpochIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, VcE
                 SELECT 1 FROM vc_retained_key_package_material
                 WHERE epoch_id = ?1
                     AND provider_version = ?2
+                    AND owner = ?3
             )",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, VcEpochId>(epoch_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             |row| row.get::<_, bool>(0),
         )
@@ -191,18 +208,20 @@ impl<'a, VcEmulationBindings: EntityTrait<STORAGE_PROVIDER_VERSION>>
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT INTO vc_emulation_bindings (provider_version, group_id, bindings)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(group_id) DO UPDATE SET
+            "INSERT INTO vc_emulation_bindings (provider_version, group_id, bindings, owner)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(owner, group_id) DO UPDATE SET
                 bindings = excluded.bindings,
                 provider_version = excluded.provider_version",
             params![
                 STORAGE_PROVIDER_VERSION,
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
-                EntityRefWrapper::<C, _>(self.0, PhantomData)
+                EntityRefWrapper::<C, _>(self.0, PhantomData),
+                owner
             ],
         )?;
         Ok(())
@@ -216,18 +235,21 @@ impl<GroupId: GroupIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<Option<VcEmulationBindings>, rusqlite::Error> {
         let Self(group_id) = self;
         let mut stmt = connection.prepare(
             "SELECT bindings
             FROM vc_emulation_bindings
             WHERE group_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, GroupId>(group_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             |row| {
                 let EntityWrapper::<C, VcEmulationBindings>(bindings, ..) = row.get(0)?;
@@ -240,15 +262,18 @@ impl<GroupId: GroupIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId
     pub(super) fn delete_vc_emulation_bindings<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         let Self(group_id) = self;
         connection.execute(
             "DELETE FROM vc_emulation_bindings
             WHERE group_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, GroupId>(group_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -272,18 +297,20 @@ impl<'a, RegisteredVcEmulationEpoch: EntityTrait<STORAGE_PROVIDER_VERSION>>
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT INTO registered_vc_emulation_epochs (provider_version, group_id, registration)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(group_id) DO UPDATE SET
+            "INSERT INTO registered_vc_emulation_epochs (provider_version, group_id, registration, owner)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(owner, group_id) DO UPDATE SET
                 registration = excluded.registration,
                 provider_version = excluded.provider_version",
             params![
                 STORAGE_PROVIDER_VERSION,
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
-                EntityRefWrapper::<C, _>(self.0, PhantomData)
+                EntityRefWrapper::<C, _>(self.0, PhantomData),
+                owner
             ],
         )?;
         Ok(())
@@ -297,18 +324,21 @@ impl<GroupId: GroupIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<Option<RegisteredVcEmulationEpoch>, rusqlite::Error> {
         let Self(group_id) = self;
         let mut stmt = connection.prepare(
             "SELECT registration
             FROM registered_vc_emulation_epochs
             WHERE group_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, GroupId>(group_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             |row| {
                 let EntityWrapper::<C, RegisteredVcEmulationEpoch>(registration, ..) =
@@ -322,15 +352,18 @@ impl<GroupId: GroupIdTrait<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId
     pub(super) fn delete_registered_vc_emulation_epoch<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         let Self(group_id) = self;
         connection.execute(
             "DELETE FROM registered_vc_emulation_epochs
             WHERE group_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, GroupId>(group_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -354,18 +387,20 @@ impl<'a, VcOperationTree: EntityTrait<STORAGE_PROVIDER_VERSION>>
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         epoch_id: &EpochId,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT INTO vc_operation_trees (provider_version, epoch_id, operation_tree)
-            VALUES (?1, ?2, ?3)
-            ON CONFLICT(epoch_id) DO UPDATE SET
+            "INSERT INTO vc_operation_trees (provider_version, epoch_id, operation_tree, owner)
+            VALUES (?1, ?2, ?3, ?4)
+            ON CONFLICT(owner, epoch_id) DO UPDATE SET
                 operation_tree = excluded.operation_tree,
                 provider_version = excluded.provider_version",
             params![
                 STORAGE_PROVIDER_VERSION,
                 KeyRefWrapper::<C, _>(epoch_id, PhantomData),
-                EntityRefWrapper::<C, _>(self.0, PhantomData)
+                EntityRefWrapper::<C, _>(self.0, PhantomData),
+                owner
             ],
         )?;
         Ok(())
@@ -391,13 +426,14 @@ impl<'a, RetainedKeyPackageMaterial: EntityTrait<STORAGE_PROVIDER_VERSION>>
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         epoch_id: &EpochId,
         key_package_ref: &KeyPackageRef,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT INTO vc_retained_key_package_material (provider_version, key_package_ref, epoch_id, record)
-            VALUES (?1, ?2, ?3, ?4)
-            ON CONFLICT(key_package_ref) DO UPDATE SET
+            "INSERT INTO vc_retained_key_package_material (provider_version, key_package_ref, epoch_id, record, owner)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(owner, key_package_ref) DO UPDATE SET
                 epoch_id = excluded.epoch_id,
                 record = excluded.record,
                 provider_version = excluded.provider_version",
@@ -405,7 +441,8 @@ impl<'a, RetainedKeyPackageMaterial: EntityTrait<STORAGE_PROVIDER_VERSION>>
                 STORAGE_PROVIDER_VERSION,
                 KeyRefWrapper::<C, _>(key_package_ref, PhantomData),
                 KeyRefWrapper::<C, _>(epoch_id, PhantomData),
-                EntityRefWrapper::<C, _>(self.0, PhantomData)
+                EntityRefWrapper::<C, _>(self.0, PhantomData),
+                owner
             ],
         )?;
         Ok(())
@@ -421,18 +458,21 @@ impl<KeyPackageRef: HashReferenceTrait<STORAGE_PROVIDER_VERSION>>
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<Option<RetainedKeyPackageMaterial>, rusqlite::Error> {
         let Self(key_package_ref) = self;
         let mut stmt = connection.prepare(
             "SELECT record
             FROM vc_retained_key_package_material
             WHERE key_package_ref = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, KeyPackageRef>(key_package_ref, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             |row| {
                 let EntityWrapper::<C, RetainedKeyPackageMaterial>(record, ..) = row.get(0)?;
@@ -445,15 +485,18 @@ impl<KeyPackageRef: HashReferenceTrait<STORAGE_PROVIDER_VERSION>>
     pub(super) fn delete_retained_key_package_material<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         let Self(key_package_ref) = self;
         connection.execute(
             "DELETE FROM vc_retained_key_package_material
             WHERE key_package_ref = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, KeyPackageRef>(key_package_ref, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

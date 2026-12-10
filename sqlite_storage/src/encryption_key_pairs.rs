@@ -23,12 +23,13 @@ impl<EncryptionKeyPair: Entity<STORAGE_PROVIDER_VERSION>>
 
     pub(super) fn load<C: Codec, EncryptionKey: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         public_key: &EncryptionKey,
     ) -> Result<Option<EncryptionKeyPair>, rusqlite::Error> {
         connection
             .query_row(
-                "SELECT key_pair FROM openmls_encryption_keys WHERE public_key = ?1 AND provider_version = ?2",
-                params![KeyRefWrapper::<C, _>(public_key, PhantomData), STORAGE_PROVIDER_VERSION],
+                "SELECT key_pair FROM openmls_encryption_keys WHERE public_key = ?1 AND provider_version = ?2 AND owner = ?3",
+                params![KeyRefWrapper::<C, _>(public_key, PhantomData), STORAGE_PROVIDER_VERSION, owner],
                 Self::from_row::<C>,
             )
             .map(|x| x.0)
@@ -47,15 +48,17 @@ impl<EncryptionKeyPair: Entity<STORAGE_PROVIDER_VERSION>>
     pub(super) fn store<C: Codec, EncryptionKey: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         public_key: &EncryptionKey,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT OR REPLACE INTO openmls_encryption_keys (public_key, key_pair, provider_version)
-            VALUES (?1, ?2, ?3)",
+            "INSERT OR REPLACE INTO openmls_encryption_keys (public_key, key_pair, provider_version, owner)
+            VALUES (?1, ?2, ?3, ?4)",
             params![
                 KeyRefWrapper::<C, _>(public_key, PhantomData),
                 EntityRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -73,12 +76,14 @@ impl<EncryptionPublicKey: Key<STORAGE_PROVIDER_VERSION>>
     pub(super) fn delete<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "DELETE FROM openmls_encryption_keys WHERE public_key = ?1 AND provider_version = ?2",
+            "DELETE FROM openmls_encryption_keys WHERE public_key = ?1 AND provider_version = ?2 AND owner = ?3",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

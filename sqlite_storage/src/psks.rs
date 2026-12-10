@@ -19,18 +19,21 @@ impl<PskBundle: Entity<STORAGE_PROVIDER_VERSION>> StorablePskBundle<PskBundle> {
 
     pub(super) fn load<C: Codec, PskId: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         psk_id: &PskId,
     ) -> Result<Option<PskBundle>, rusqlite::Error> {
         let mut stmt = connection.prepare(
             "SELECT psk_bundle
                 FROM openmls_psks
                 WHERE psk_id = ?1
-                    AND provider_version = ?2",
+                    AND provider_version = ?2
+                    AND owner = ?3",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, _>(psk_id, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             Self::from_row::<C>,
         )
@@ -47,15 +50,17 @@ impl<PskBundle: Entity<STORAGE_PROVIDER_VERSION>> StorablePskBundleRef<'_, PskBu
     pub(super) fn store<C: Codec, PskId: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         psk_id: &PskId,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT OR REPLACE INTO openmls_psks (psk_id, psk_bundle, provider_version)
-            VALUES (?1, ?2, ?3)",
+            "INSERT OR REPLACE INTO openmls_psks (psk_id, psk_bundle, provider_version, owner)
+            VALUES (?1, ?2, ?3, ?4)",
             params![
                 KeyRefWrapper::<C, _>(psk_id, PhantomData),
                 EntityRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -68,14 +73,17 @@ impl<PskId: Key<STORAGE_PROVIDER_VERSION>> StorablePskIdRef<'_, PskId> {
     pub(super) fn delete<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
             "DELETE FROM openmls_psks
             WHERE psk_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

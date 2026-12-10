@@ -19,6 +19,7 @@ impl<KeyPackage: Entity<STORAGE_PROVIDER_VERSION>> StorableKeyPackage<KeyPackage
 
     pub(super) fn load<C: Codec, KeyPackageRef: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         key_package_ref: &KeyPackageRef,
     ) -> Result<Option<KeyPackage>, rusqlite::Error> {
         connection
@@ -26,10 +27,12 @@ impl<KeyPackage: Entity<STORAGE_PROVIDER_VERSION>> StorableKeyPackage<KeyPackage
                 "SELECT key_package
                 FROM openmls_key_packages
                 WHERE key_package_ref = ?1
-                    AND provider_version = ?2",
+                    AND provider_version = ?2
+                    AND owner = ?3",
                 params![
                     KeyRefWrapper::<C, _>(key_package_ref, PhantomData),
-                    STORAGE_PROVIDER_VERSION
+                    STORAGE_PROVIDER_VERSION,
+                    owner
                 ],
                 |row| Self::from_row::<C>(row).map(|x| x.0),
             )
@@ -45,15 +48,17 @@ impl<KeyPackage: Entity<STORAGE_PROVIDER_VERSION>> StorableKeyPackageRef<'_, Key
     pub(super) fn store<C: Codec, KeyPackageRef: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         key_package_ref: &KeyPackageRef,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT OR REPLACE INTO openmls_key_packages (key_package_ref, key_package, provider_version)
-            VALUES (?1, ?2, ?3)",
+            "INSERT OR REPLACE INTO openmls_key_packages (key_package_ref, key_package, provider_version, owner)
+            VALUES (?1, ?2, ?3, ?4)",
             params![
                 KeyRefWrapper::<C, _>(key_package_ref, PhantomData),
                 EntityRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -68,14 +73,17 @@ impl<KeyPackageRef: Key<STORAGE_PROVIDER_VERSION>> StorableHashRef<'_, KeyPackag
     pub(super) fn delete_key_package<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
             "DELETE FROM openmls_key_packages
             WHERE key_package_ref = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

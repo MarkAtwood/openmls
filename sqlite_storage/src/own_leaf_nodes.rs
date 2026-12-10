@@ -20,19 +20,22 @@ impl<LeafNode: Entity<STORAGE_PROVIDER_VERSION>> StorableLeafNode<LeafNode> {
 
     pub(super) fn load<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<Vec<LeafNode>, rusqlite::Error> {
         let mut stmt = connection.prepare(
             "SELECT leaf_node
             FROM openmls_own_leaf_nodes
             WHERE group_id = ?
-                AND provider_version = ?",
+                AND provider_version = ?
+                AND owner = ?",
         )?;
         let leaf_nodes = stmt
             .query_map(
                 params![
                     KeyRefWrapper::<C, _>(group_id, PhantomData),
-                    STORAGE_PROVIDER_VERSION
+                    STORAGE_PROVIDER_VERSION,
+                    owner
                 ],
                 |row| Self::from_row::<C>(row).map(|x| x.0),
             )?
@@ -49,15 +52,17 @@ impl<LeafNode: Entity<STORAGE_PROVIDER_VERSION>> StorableLeafNodeRef<'_, LeafNod
     pub(super) fn store<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT OR REPLACE INTO openmls_own_leaf_nodes (group_id, leaf_node, provider_version)
-            VALUES (?1, ?2, ?3)",
+            "INSERT OR REPLACE INTO openmls_own_leaf_nodes (group_id, leaf_node, provider_version, owner)
+            VALUES (?1, ?2, ?3, ?4)",
             params![
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
                 EntityRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -68,14 +73,17 @@ impl<GroupId: Key<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId> {
     pub(super) fn delete_leaf_nodes<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
             "DELETE FROM openmls_own_leaf_nodes
             WHERE group_id = ?
-                AND provider_version = ?",
+                AND provider_version = ?
+                AND owner = ?",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

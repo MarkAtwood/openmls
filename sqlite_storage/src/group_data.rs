@@ -79,6 +79,7 @@ impl<GroupData: Entity<STORAGE_PROVIDER_VERSION>> StorableGroupData<GroupData> {
 
     pub(super) fn load<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &Connection,
+        owner: &[u8],
         group_id: &GroupId,
         data_type: GroupDataType,
     ) -> Result<Option<GroupData>, rusqlite::Error> {
@@ -87,13 +88,15 @@ impl<GroupData: Entity<STORAGE_PROVIDER_VERSION>> StorableGroupData<GroupData> {
             FROM openmls_group_data
             WHERE group_id = ?
                 AND data_type = ?
-                AND provider_version = ?",
+                AND provider_version = ?
+                AND owner = ?",
         )?;
         stmt.query_row(
             params![
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
                 data_type,
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
             Self::from_row::<C>,
         )
@@ -110,17 +113,19 @@ impl<GroupData: Entity<STORAGE_PROVIDER_VERSION>> StorableGroupDataRef<'_, Group
     pub(super) fn store<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &Connection,
+        owner: &[u8],
         group_id: &GroupId,
         data_type: GroupDataType,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT OR REPLACE INTO openmls_group_data (group_id, data_type, group_data, provider_version)
-            VALUES (?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO openmls_group_data (group_id, data_type, group_data, provider_version, owner)
+            VALUES (?, ?, ?, ?, ?)",
             params![
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
                 data_type,
                 EntityRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -131,17 +136,20 @@ impl<GroupId: Key<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId> {
     pub(super) fn delete_group_data<C: Codec>(
         &self,
         connection: &Connection,
+        owner: &[u8],
         data_type: GroupDataType,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
             "DELETE FROM openmls_group_data
             WHERE group_id = ?
                 AND data_type = ?
-                AND provider_version = ?",
+                AND provider_version = ?
+                AND owner = ?",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
                 data_type,
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

@@ -36,8 +36,14 @@ fn test_storage_compatibility() {
         conn.execute_batch(&sql_statements)
             .expect("error executing sqlite statements");
 
-        // set up a new provider using the connection
-        let alice_provider = &Provider::new(conn);
+        // set up a new provider using the connection, and bring the dump's
+        // schema up to date
+        let mut alice_provider = Provider::new(conn);
+        alice_provider
+            .storage
+            .run_migrations()
+            .expect("error migrating the dump");
+        let alice_provider = &alice_provider;
 
         let group_id = GroupId::from_slice(TEST_GROUP_ID);
 

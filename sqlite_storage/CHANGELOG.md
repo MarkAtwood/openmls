@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- `SqliteStorageProvider::with_owner` builds a provider for one owner, an opaque byte string. Every table has an `owner` column, first in its primary key, and every query writes and filters it, so several clients can share one database, even as members of the same group. `SqliteStorageProvider::new` is the empty owner. Migration V7 rebuilds every table to add the column; rows written before it become the empty owner's.
+
 ## 0.3.0 (2026-08-25)
 
 ### Added

@@ -9,6 +9,15 @@
 //! provider. However, before first use, the database needs to be initialized.
 //! This is done using the [`SqliteStorageProvider::run_migrations()`] method.
 //!
+//! ### Several clients in one database
+//!
+//! [`SqliteStorageProvider::with_owner`] creates a provider for one owner, an
+//! opaque byte string. Each row carries its owner, and a provider reads,
+//! overwrites and deletes only its own owner's rows, so several clients can
+//! share one database even when they are members of the same group.
+//! [`SqliteStorageProvider::new`] is the empty owner, which also holds the rows
+//! written before the database had owners.
+//!
 //! ### Codec
 //!
 //! The [`SqliteStorageProvider`] can be instantiated with any codec that make

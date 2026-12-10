@@ -26,19 +26,22 @@ impl<Proposal: Entity<STORAGE_PROVIDER_VERSION>, ProposalRef: Entity<STORAGE_PRO
 
     pub(super) fn load<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<Vec<(ProposalRef, Proposal)>, rusqlite::Error> {
         let mut stmt = connection.prepare(
             "SELECT proposal_ref, proposal
             FROM openmls_proposals
             WHERE group_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
         )?;
         let proposals = stmt
             .query_map(
                 params![
                     KeyRefWrapper::<C, _>(group_id, PhantomData),
-                    STORAGE_PROVIDER_VERSION
+                    STORAGE_PROVIDER_VERSION,
+                    owner
                 ],
                 |row| Self::from_row::<C>(row).map(|x| (x.0, x.1)),
             )?
@@ -48,19 +51,22 @@ impl<Proposal: Entity<STORAGE_PROVIDER_VERSION>, ProposalRef: Entity<STORAGE_PRO
 
     pub(super) fn load_refs<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<Vec<ProposalRef>, rusqlite::Error> {
         let mut stmt = connection.prepare(
             "SELECT proposal_ref
                 FROM openmls_proposals
                 WHERE group_id = ?1
-                    AND provider_version = ?2",
+                    AND provider_version = ?2
+                    AND owner = ?3",
         )?;
         let proposal_refs = stmt
             .query_map(
                 params![
                     KeyRefWrapper::<C, _>(group_id, PhantomData),
-                    STORAGE_PROVIDER_VERSION
+                    STORAGE_PROVIDER_VERSION,
+                    owner
                 ],
                 |row| {
                     let EntityWrapper::<C, _>(proposal_ref, PhantomData) = row.get(0)?;
@@ -84,18 +90,20 @@ impl<Proposal: Entity<STORAGE_PROVIDER_VERSION>, ProposalRef: Entity<STORAGE_PRO
     pub(super) fn store<C: Codec, GroupId: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
     ) -> Result<(), rusqlite::Error> {
         // We insert or ignore here, because if the proposal ref matches, the
         // content will match as well.
         connection.execute(
-            "INSERT OR IGNORE INTO openmls_proposals (group_id, proposal_ref, proposal, provider_version)
-            VALUES (?1, ?2, ?3, ?4)",
+            "INSERT OR IGNORE INTO openmls_proposals (group_id, proposal_ref, proposal, provider_version, owner)
+            VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
                 EntityRefWrapper::<C, _>(self.0, PhantomData),
                 EntityRefWrapper::<C, _>(self.1, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -106,14 +114,17 @@ impl<GroupId: Key<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId> {
     pub(super) fn delete_all_proposals<C: Codec>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
             "DELETE FROM openmls_proposals
             WHERE group_id = ?1
-                AND provider_version = ?2",
+                AND provider_version = ?2
+                AND owner = ?3",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -125,17 +136,20 @@ impl<GroupId: Key<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId> {
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         proposal_ref: &ProposalRef,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
             "DELETE FROM openmls_proposals
             WHERE group_id = ?1
                 AND proposal_ref = ?2
-                AND provider_version = ?3",
+                AND provider_version = ?3
+                AND owner = ?4",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
                 KeyRefWrapper::<C, _>(proposal_ref, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())

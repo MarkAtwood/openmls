@@ -26,6 +26,7 @@ impl<EpochKeyPairs: Entity<STORAGE_PROVIDER_VERSION>> StorableEpochKeyPairs<Epoc
         EpochKey: Key<STORAGE_PROVIDER_VERSION>,
     >(
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
         epoch_id: &EpochKey,
         leaf_index: u32,
@@ -36,7 +37,8 @@ impl<EpochKeyPairs: Entity<STORAGE_PROVIDER_VERSION>> StorableEpochKeyPairs<Epoc
             WHERE group_id = ?1
                 AND epoch_id = ?2
                 AND leaf_index = ?3
-                AND provider_version = ?4",
+                AND provider_version = ?4
+                AND owner = ?5",
         )?;
         let result = stmt
             .query_row(
@@ -44,7 +46,8 @@ impl<EpochKeyPairs: Entity<STORAGE_PROVIDER_VERSION>> StorableEpochKeyPairs<Epoc
                     KeyRefWrapper::<C, _>(group_id, PhantomData),
                     KeyRefWrapper::<C, _>(epoch_id, PhantomData),
                     leaf_index,
-                    STORAGE_PROVIDER_VERSION
+                    STORAGE_PROVIDER_VERSION,
+                    owner
                 ],
                 |row| Self::from_row::<C>(row).map(|x| x.0),
             )
@@ -66,19 +69,21 @@ impl<EpochKeyPairs: Entity<STORAGE_PROVIDER_VERSION>> StorableEpochKeyPairsRef<'
     >(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         group_id: &GroupId,
         epoch_id: &EpochKey,
         leaf_index: u32,
     ) -> Result<(), rusqlite::Error> {
         connection.execute(
-            "INSERT OR REPLACE INTO openmls_epoch_keys_pairs (group_id, epoch_id, leaf_index, key_pairs, provider_version)
-                VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT OR REPLACE INTO openmls_epoch_keys_pairs (group_id, epoch_id, leaf_index, key_pairs, provider_version, owner)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 KeyRefWrapper::<C, _>(group_id, PhantomData),
                 KeyRefWrapper::<C, _>(epoch_id, PhantomData),
                 leaf_index,
                 EntitySliceWrapper::<'_, C, _>(self.0, PhantomData),
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
@@ -89,6 +94,7 @@ impl<GroupId: Key<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId> {
     pub(super) fn delete_epoch_key_pair<C: Codec, EpochKey: Key<STORAGE_PROVIDER_VERSION>>(
         &self,
         connection: &rusqlite::Connection,
+        owner: &[u8],
         epoch_key: &EpochKey,
         leaf_index: u32,
     ) -> Result<(), rusqlite::Error> {
@@ -97,12 +103,14 @@ impl<GroupId: Key<STORAGE_PROVIDER_VERSION>> StorableKeyRef<'_, GroupId> {
             WHERE group_id = ?1
                 AND epoch_id = ?2
                 AND leaf_index = ?3
-                AND provider_version = ?4",
+                AND provider_version = ?4
+                AND owner = ?5",
             params![
                 KeyRefWrapper::<C, _>(self.0, PhantomData),
                 KeyRefWrapper::<C, _>(epoch_key, PhantomData),
                 leaf_index,
-                STORAGE_PROVIDER_VERSION
+                STORAGE_PROVIDER_VERSION,
+                owner
             ],
         )?;
         Ok(())
