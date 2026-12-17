@@ -38,6 +38,49 @@ struct Proposal(Vec<u8>);
 impl traits::QueuedProposal<1> for Proposal {}
 impl Entity<1> for Proposal {}
 
+/// A new provider over the same database reads the queue in arrival order,
+/// even when the proposal refs sort the other way.
+#[test]
+fn queued_proposals_reload_in_arrival_order() {
+    let group_id = TestGroupId(b"TestGroupId".to_vec());
+    let mut connection = rusqlite::Connection::open_in_memory().unwrap();
+    {
+        let mut storage =
+            openmls_sqlite_storage::SqliteStorageProvider::<JsonCodec, &mut Connection>::new(
+                &mut connection,
+            );
+        storage.run_migrations().unwrap();
+        // ProposalRef(100) sorts after ProposalRef(0) as a key (the JSON
+        // bytes [49, 48, 48] against [48]), so this arrival order is the
+        // reverse of the key order.
+        for (reference, proposal) in [
+            (ProposalRef(100), Proposal(b"first".to_vec())),
+            (ProposalRef(0), Proposal(b"second".to_vec())),
+        ] {
+            storage
+                .queue_proposal(&group_id, &reference, &proposal)
+                .unwrap();
+        }
+    }
+
+    // Reload through a new provider.
+    let storage =
+        openmls_sqlite_storage::SqliteStorageProvider::<JsonCodec, &Connection>::new(&connection);
+    let proposal_refs_read: Vec<ProposalRef> = storage.queued_proposal_refs(&group_id).unwrap();
+    assert_eq!(
+        [ProposalRef(100), ProposalRef(0)],
+        proposal_refs_read.as_slice()
+    );
+    let proposals_read: Vec<(ProposalRef, Proposal)> = storage.queued_proposals(&group_id).unwrap();
+    assert_eq!(
+        [
+            (ProposalRef(100), Proposal(b"first".to_vec())),
+            (ProposalRef(0), Proposal(b"second".to_vec())),
+        ],
+        proposals_read.as_slice()
+    );
+}
+
 /// Write and read some proposals
 #[test]
 fn read_write_delete() {

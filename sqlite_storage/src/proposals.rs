@@ -34,7 +34,8 @@ impl<Proposal: Entity<STORAGE_PROVIDER_VERSION>, ProposalRef: Entity<STORAGE_PRO
             FROM openmls_proposals
             WHERE group_id = ?1
                 AND provider_version = ?2
-                AND owner = ?3",
+                AND owner = ?3
+            ORDER BY rowid",
         )?;
         let proposals = stmt
             .query_map(
@@ -59,7 +60,8 @@ impl<Proposal: Entity<STORAGE_PROVIDER_VERSION>, ProposalRef: Entity<STORAGE_PRO
                 FROM openmls_proposals
                 WHERE group_id = ?1
                     AND provider_version = ?2
-                    AND owner = ?3",
+                    AND owner = ?3
+                ORDER BY rowid",
         )?;
         let proposal_refs = stmt
             .query_map(
